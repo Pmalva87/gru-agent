@@ -1,0 +1,86 @@
+name: Sanitizers
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sanitizers-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  asan:
+    name: ASan + LSan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-12-25
+          components: rust-src
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: asan
+      - name: Test with AddressSanitizer and LeakSanitizer
+        env:
+          RUSTFLAGS: "-Zsanitizer=address -Cdebuginfo=2"
+          ASAN_OPTIONS: "detect_leaks=1:abort_on_error=1"
+          LSAN_OPTIONS: "detect_leaks=1"
+        run: cargo +nightly-2026-12-25 test -Zbuild-std --target x86_64-unknown-linux-gnu --workspace --locked --all-targets
+
+  tsan:
+    name: TSan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-12-25
+          components: rust-src
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: tsan
+      - name: Test with ThreadSanitizer
+        env:
+          RUSTFLAGS: "-Zsanitizer=thread -Cdebuginfo=2"
+          TSAN_OPTIONS: "halt_on_error=1:second_deadlock_stack=1"
+        run: cargo +nightly-2026-12-25 test -Zbuild-std --target x86_64-unknown-linux-gnu --workspace --locked --all-targets
+
+  msan:
+    name: MSan (non-blocking)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-12-25
+          components: rust-src
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: msan
+      - name: Test with MemorySanitizer (non-blocking)
+        continue-on-error: true
+        env:
+          RUSTFLAGS: "-Zsanitizer=memory -Zsanitizer-memory-track-origins -Cdebuginfo=2"
+          MSAN_OPTIONS: "halt_on_error=1:exit_code=86"
+        run: cargo +nightly-2026-12-25 test -Zbuild-std --target x86_64-unknown-linux-gnu --workspace --locked --all-targets
+
+  miri:
+    name: Miri (non-blocking)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-12-25
+          components: miri, rust-src
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: miri
+      - name: Run Miri on pure template tests (non-blocking)
+        continue-on-error: true
+        run: "cargo +nightly-2026-12-25 miri test --locked -p gru-spec --lib template::"

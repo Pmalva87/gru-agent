@@ -36,6 +36,10 @@ only execute individual tasks and return structured, schema-validated outputs.
   CLI configuration and permission policy on Linux, macOS and Windows; an
   optional container isolation tier is deferred behind a trait. See
   [docs/security.md](docs/security.md).
+- **Hardened CI.** Formatting, clippy, tests, schema drift and example
+  validation on Linux and Windows; `cargo-deny`; nightly ASan/LSan and TSan
+  (with MSan and Miri non-blocking); LLVM coverage floors and reports
+  via `cargo-llvm-cov`. See [docs/testing.md](docs/testing.md).
 
 ## Quickstart
 
@@ -83,7 +87,7 @@ The examples show the complete v1 grammar:
 | [docs/tui.md](docs/tui.md) | Planned terminal dashboard |
 | [docs/security.md](docs/security.md) | Threat model, isolation tiers, Windows notes |
 | [docs/compatibility.md](docs/compatibility.md) | Observed Claude/OpenCode versions and required flags |
-| [docs/testing.md](docs/testing.md) | Test strategy, fixtures, fault injection, property tests |
+| [docs/testing.md](docs/testing.md) | Test strategy, sanitizers, Miri, coverage gates, fixtures, fault injection |
 | [docs/roadmap.md](docs/roadmap.md) | Milestones M0 to M6 |
 | [docs/adr/](docs/adr/) | Architecture decision records |
 
@@ -101,6 +105,9 @@ crates/
 schemas/          generated JSON meta-schemas (committed, checked in CI)
 examples/         example workflow, tasks and prompt templates
 docs/             design, security, compatibility and roadmap documents
+.github/          CI (checks, sanitizers, coverage), templates and Dependabot
+codecov.yml       Codecov patch/project status configuration
+HANDOFF.md        handoff notes for the next working session
 ```
 
 ## Development
@@ -114,8 +121,19 @@ cargo run --locked -p gru-cli -- validate examples
 cargo deny check
 ```
 
+Sanitizer and coverage checks also run in CI (see
+[docs/testing.md](docs/testing.md) for exact flags, why each gate is useful and
+how to run them locally):
+
+- `.github/workflows/sanitizers.yml`: pinned nightly `nightly-2026-12-25`,
+  ASan + LSan and TSan (blocking), plus MSan and Miri (non-blocking).
+- `ci.yml` `coverage` job: `cargo-llvm-cov` 0.9.4 on stable, workspace line
+  floor 70%, `gru-spec` line floor 75%, uploaded lcov/HTML artifacts and an
+  optional Codecov upload when `CODECOV_TOKEN` is configured.
+
 The test suite never invokes a live model CLI. CI runs on Linux and Windows
-plus a `cargo deny` job. See [CONTRIBUTING.md](CONTRIBUTING.md).
+plus `cargo deny`, sanitizers and coverage. See
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Security
 

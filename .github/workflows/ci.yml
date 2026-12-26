@@ -42,3 +42,47 @@ jobs:
         with:
           tool: cargo-deny
       - run: cargo deny check
+
+  coverage:
+    name: Coverage (llvm-cov)
+    runs-on: ubuntu-latest
+    env:
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+          components: llvm-tools-preview
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: coverage
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov@0.9.4
+      - name: Run tests with coverage
+        run: cargo llvm-cov --workspace --locked --lcov --output-path target/lcov.info
+      - name: Print coverage summary
+        run: cargo llvm-cov report --summary-only
+      - name: Build HTML report
+        run: cargo llvm-cov report --html
+      - name: Check workspace floor (70% lines)
+        run: cargo llvm-cov report --fail-under-lines 70
+      - name: Check gru-spec floor (75% lines)
+        run: cargo llvm-cov report --package gru-spec --fail-under-lines 75
+      - name: Upload coverage artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: |
+            target/lcov.info
+            target/llvm-cov/html
+          if-no-files-found: warn
+      - name: Upload to Codecov (optional)
+        if: always() && env.CODECOV_TOKEN != ''
+        uses: codecov/codecov-action@v5
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ./target/lcov.info
+          fail_ci_if_error: false

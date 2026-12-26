@@ -2,7 +2,8 @@
 
 The test suite must give strong confidence in the deterministic core without
 ever calling a live model CLI. Live model tests are intentionally excluded for
-now (ADR 0011).
+now (ADR 0011). Quality gates — sanitizers, Miri and coverage — are described
+below and recorded in ADR 0015.
 
 ## Current tests (M0/M1)
 
@@ -17,16 +18,199 @@ now (ADR 0011).
 - directory validation: the committed `examples/` validate cleanly, and a
   temporary directory test verifies unknown-task and missing-prompt reporting.
 
-CI additionally checks:
+### Checks run in CI
 
-- `cargo fmt --all --check`
-- `cargo clippy --workspace --all-targets -- -D warnings`
-- `cargo test --workspace --locked`
-- `gru schema --check` (generated schemas match committed files)
-- `gru validate examples`
-- `cargo deny check` (advisories, licenses, sources)
+| Gate | Where | Blocking? | What it catches |
+| --- | --- | --- | --- |
+| `cargo fmt --all --check` | `ci.yml` (Linux + Windows) | yes | formatting drift |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | `ci.yml` (Linux + Windows) | yes | common mistakes and lint regressions |
+| `cargo test --workspace --locked` | `ci.yml` (Linux + Windows) | yes | unit/integration test failures |
+| `gru schema --check` | `ci.yml` (Linux + Windows) | yes | generated meta-schemas out of sync with Rust types |
+| `gru validate examples` | `ci.yml` (Linux + Windows) | yes | committed examples invalid |
+| `cargo deny check` | `ci.yml` | yes | advisories, banned crates, license/source policy |
+| ASan + LSan, TSan | `sanitizers.yml` | yes | memory errors, leaks, data races |
+| MSan, Miri | `sanitizers.yml` | no (non-blocking) | uninitialized memory, Rust-level UB |
+| LLVM coverage floors + artifacts | `ci.yml` | yes | coverage dropping below agreed floors |
+| Codecov upload + patch status | `ci.yml` / `codecov.yml` | upload only (when token set) | changed-lines coverage once enabled |
 
-The check job runs on `ubuntu-latest` and `windows-latest`.
+The `check` job runs on `ubuntu-latest` and `windows-latest`; sanitizer and
+coverage jobs run on `ubuntu-latest` x86_64 only (see limitations below).
+
+## Sanitizers (nightly, Linux x86_64)
+
+Why these exist: `unsafe_code = "forbid"` is set workspace-wide and our own
+crates avoid `unsafe`, but dependencies (JSON parsing, filesystem walking, and
+later process/async code) are not all `unsafe`-free, and future runtime code
+will manage child processes, threads and shared state. Sanitizers catch classes
+of bugs that ordinary tests and the type system cannot: out-of-bounds accesses,
+use-after-free, leaks, uninitialized reads and data races.
+
+### Toolchain and invocation
+
+- Rust's sanitizer flags (`-Zsanitizer=...`) are nightly-only and instrumenting
+  `std` requires `-Zbuild-std`, so these jobs use a **pinned nightly**:
+  `nightly-2026-12-25` with the `rust-src` component (and `miri` for Miri).
+- The nightly pin is deliberate and is **not** touched by Dependabot. Bump it
+  manually, run the sanitizer jobs locally or through a PR, and update this
+  document and `HANDOFF.md` when the pin changes.
+- Commands compile for the explicit host target
+  (`--target x86_64-unknown-linux-gnu`) and use `--all-targets` instead of the
+  default test set. `--all-targets` runs lib, bin, test, bench and example
+  targets but skips doctests: rustdoc compiles doctests without `RUSTFLAGS`, so
+  linking them against a TSan/MSan-instrumented `std` fails with a sanitizer
+  ABI mismatch. We have no doctests; if that changes, test them under the normal
+  `cargo test` job rather than the sanitizers.
+- Each sanitizer uses its own cache prefix and target directory so builds do
+  not clobber each other. Cold sanitizer builds are slow (rebuilding `std` with
+  instrumentation/LTO); caches make subsequent runs much faster.
+
+| Backend | Flags / environment | Blocking | Why it is useful here |
+| --- | --- | --- | --- |
+| ASan + LSan | `RUSTFLAGS="-Zsanitizer=address -Cdebuginfo=2"`, `ASAN_OPTIONS=detect_leaks=1:abort_on_error=1`, `LSAN_OPTIONS=detect_leaks=1` | **yes** | Catches out-of-bounds, use-after-free, double-free and leaks. Most valuable for dependencies and the future process/exec runtime. Runs all workspace targets. |
+| TSan | `RUSTFLAGS="-Zsanitizer=thread -Cdebuginfo=2"`, `TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1` | **yes** | Detects data races and some lock misuse. Mostly a smoke gate until async/concurrency lands in M2/M3, then essential for the journal, scheduler and parallel branches. Runs all workspace targets. |
+| MSan | `RUSTFLAGS="-Zsanitizer=memory -Zsanitizer-memory-track-origins -Cdebuginfo=2"`, `MSAN_OPTIONS=halt_on_error=1:exit_code=86` | no | Detects use of uninitialized memory with origin tracking. Kept non-blocking initially because whole-tree instrumentation can surface issues in third-party crates or std and may need triage; promote to blocking once its signal is stable. |
+| Miri | `cargo miri test --locked -p gru-spec --lib template::` | no | Interprets Rust MIR and checks aliasing/Stacked Borrows, uninitialized values, invalid casts and other UB that ASan cannot see. Scoped to pure template tests because Miri is very slow and does not support all filesystem/process/FFI behaviour needed by other tests. Expand to `gru-core` (pure state machine) and other pure modules as they land. |
+
+### CFI (not enabled yet)
+
+**Control-Flow Integrity** instruments indirect call targets so that
+control-flow hijacking through corrupted function pointers or vtable pointers is
+detected. It is hardening rather than a bug detector, requires fat LTO (slow
+builds), and is optional for this project. It was tried locally on
+`nightly-2026-12-25` with
+`RUSTFLAGS="-Zsanitizer=cfi -C lto=fat -C linker-plugin-lto -C codegen-units=1 -C embed-bitcode=yes -Cdebuginfo=2"`:
+the workspace built, but the `gru-spec` test binary trapped with `SIGILL`,
+indicating CFI failures that need investigation (linker/LTO configuration or
+false positives) before the gate would carry useful signal. It is therefore
+**not part of CI yet**; revisit as an optional non-blocking job in M5 once a
+working configuration is found. Do not add it as a required check before then.
+
+### Deliberately skipped sanitizers
+
+- **DFSan** (data-flow/taint tracking): custom instrumentation and large
+  overhead for a threat (secret taint tracking) better handled by the policy
+  layer; not useful for this codebase now.
+- **HWASan**: requires aarch64 hardware tagging; GitHub-hosted Linux x86_64
+  runners do not support it.
+- **SafeStack / ShadowCallStack**: hardening techniques, not bug detectors, and
+  platform/ABI limited.
+- **Valgrind**: slower and largely redundant with ASan + LSan.
+
+### Reproducing locally
+
+```sh
+rustup toolchain install nightly-2026-12-25 --profile minimal \
+  --component rust-src --component miri
+
+# ASan + LSan
+CARGO_TARGET_DIR=target/asan RUSTUP_TOOLCHAIN=nightly-2026-12-25 \
+  RUSTFLAGS="-Zsanitizer=address -Cdebuginfo=2" \
+  ASAN_OPTIONS="detect_leaks=1:abort_on_error=1" LSAN_OPTIONS="detect_leaks=1" \
+  cargo test -Zbuild-std --target x86_64-unknown-linux-gnu --workspace --locked --all-targets
+
+# TSan
+CARGO_TARGET_DIR=target/tsan RUSTUP_TOOLCHAIN=nightly-2026-12-25 \
+  RUSTFLAGS="-Zsanitizer=thread -Cdebuginfo=2" \
+  TSAN_OPTIONS="halt_on_error=1:second_deadlock_stack=1" \
+  cargo test -Zbuild-std --target x86_64-unknown-linux-gnu --workspace --locked --all-targets
+
+# MSan
+CARGO_TARGET_DIR=target/msan RUSTUP_TOOLCHAIN=nightly-2026-12-25 \
+  RUSTFLAGS="-Zsanitizer=memory -Zsanitizer-memory-track-origins -Cdebuginfo=2" \
+  MSAN_OPTIONS="halt_on_error=1:exit_code=86" \
+  cargo test -Zbuild-std --target x86_64-unknown-linux-gnu --workspace --locked --all-targets
+
+# Miri (pure template tests)
+CARGO_TARGET_DIR=target/miri RUSTUP_TOOLCHAIN=nightly-2026-12-25 \
+  cargo miri test --locked -p gru-spec --lib template::
+```
+
+If ASan or TSan aborts on a newer kernel with an "unexpected memory mapping"
+error, the kernel's ASLR entropy is too high for the sanitizer runtime. Either
+run the test command under `setarch "$(uname -m)" -R` or, in a disposable CI
+runner, lower `vm.mmap_rnd_bits` to 28.
+
+### Sanitizer limitations
+
+- Linux x86_64 only. Windows and macOS still get the normal test, clippy, fmt,
+  schema and validation jobs.
+- They execute the same unit tests as normal CI with instrumentation; they do
+  not add new behavioural assertions, and they never invoke live model CLIs.
+- TSan and MSan have limited value until concurrency and more runtime code
+  exist; the jobs are in place now so they are validated before M2/M3 lands.
+- Miri covers only the selected pure tests, not the whole workspace.
+- CFI is not enabled yet (see above); if added later it will be non-blocking and
+  optional hardening rather than a correctness requirement.
+
+## Code coverage
+
+We use [`cargo-llvm-cov`](https://github.com/taiki-e/cargo-llvm-cov) `0.9.4`
+on the pinned stable toolchain (`1.100.1`) with the `llvm-tools-preview`
+component. It uses LLVM's source-based coverage instrumentation (accurate
+line/region/function mapping, including generics and macros) and works without
+changing test code. Alternatives considered:
+
+- **tarpaulin**: single-platform, less accurate line mapping and historically
+  more quirks with async/proc macros.
+- **grcov**: works but needs a more manual instrument/merge workflow; useful
+  later only if we need to merge coverage from multiple platforms.
+
+Coverage is a tool to find untested code and error paths and to prevent silent
+regressions, not a correctness proof. A high line percentage can still assert
+little; tests still need meaningful assertions.
+
+### Local usage
+
+```sh
+rustup component add llvm-tools-preview
+cargo install cargo-llvm-cov --version 0.9.4 --locked
+
+cargo llvm-cov --workspace --locked --lcov --output-path target/lcov.info
+cargo llvm-cov report --summary-only
+cargo llvm-cov report --html   # opens/creates target/llvm-cov/html
+```
+
+### CI gates and baseline
+
+The CI `coverage` job runs on `ubuntu-latest` on every push to `main` and every
+pull request:
+
+1. runs the workspace tests with coverage and writes `target/lcov.info`;
+2. prints a summary and builds `target/llvm-cov/html`;
+3. enforces the **workspace line floor: 70%**;
+4. enforces the **`gru-spec` package line floor: 75%**;
+5. uploads `target/lcov.info` and `target/llvm-cov/html` as the
+   `coverage-report` artifact even if a gate fails;
+6. uploads to Codecov if the optional `CODECOV_TOKEN` repository secret is set.
+
+Baseline measured on M0/M1 (2026-12-26): **74.67% lines workspace-wide** and
+**78.40% lines for `gru-spec`**. Floors are set a few points below the baseline
+so formatting-only or CI-tooling PRs do not go red while still catching
+regressions; the `gru-cli/src/main.rs` binary currently has 0% coverage and the
+stub crates have no code. Ratchet policy:
+
+- raise a floor when the baseline moves up; never lower a floor without a
+  documented reason in the PR;
+- eventually hold `gru-core` at **≥ 90%** and `gru-spec` at **≥ 85–90%** lines
+  as the engine and runtime tests land;
+- gate pure logic per package. Workspace totals are diluted by empty/glue
+  crates and adapter shells, so per-package floors are more honest;
+- keep adapters split into a pure parser (fixture-tested and covered) plus a
+  thin process-spawning shell, rather than excluding adapter code wholesale;
+- exclude only `tests/` and `benches/` in `codecov.yml`; do not exclude
+  production error paths just to improve a number.
+
+### Codecov and patch coverage
+
+`codecov.yml` configures a **patch (changed-lines) target of 80%** and an
+informational project status (`target: auto`, 1% threshold). Patch coverage is
+important because it stops new code from being merged without tests even when
+the legacy baseline is lower. It needs the Codecov GitHub app installed and a
+`CODECOV_TOKEN` secret; until then the upload step is skipped, the CI gates and
+artifacts still work, and no Codecov status check is created. The upload uses
+`fail_ci_if_error: false` so a Codecov outage cannot block PRs. Once the token
+is configured, make the patch status a required check (and revisit making
+MSan/Miri blocking once they have a stable signal) through branch protection.
 
 ## Planned tests by layer
 
@@ -44,6 +228,7 @@ The check job runs on `ubuntu-latest` and `windows-latest`.
   - every reachable run reaches a terminal state within bounded events;
   - replaying the same journal produces the same decision sequence.
 - Exhaustive small-graph enumeration for stage orderings.
+- Run Miri on the pure state machine once it exists.
 
 ### `gru-journal` (M2)
 
@@ -84,6 +269,9 @@ The check job runs on `ubuntu-latest` and `windows-latest`.
 - Live Claude Code or OpenCode sessions: they cost credentials/tokens, need
   network access and are non-deterministic. A manual `gru smoke` command is
   planned for later to refresh fixtures, but is not part of CI.
+- Sanitizer/coverage runs on Windows: the normal Linux + Windows test jobs cover
+  correctness there, while sanitizer instrumentation is nightly/Linux x86_64.
+- Doctests under sanitizers (see above).
 
 When adding a bug fix, prefer a deterministic regression test using a fixture
 or fake backend over a live test.

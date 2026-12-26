@@ -14,6 +14,11 @@ in [architecture.md](architecture.md), [security.md](security.md) and the ADRs.
 - [x] CI on Linux and Windows plus a `cargo deny` job; issue/PR templates and
       Dependabot.
 - [x] Full project definition in `docs/` and `docs/adr/`.
+- [x] Quality gates: Linux + Windows check matrix and `cargo deny`; nightly
+      ASan + LSan and TSan (blocking) with MSan and Miri non-blocking (CFI
+      evaluated but deferred); `cargo-llvm-cov` coverage floors (workspace
+      70%, `gru-spec` 75%), artifacts and optional Codecov configuration
+      (ADR 0015).
 
 ## M1 — Specification layer (complete, initial implementation)
 
@@ -35,6 +40,8 @@ in [architecture.md](architecture.md), [security.md](security.md) and the ADRs.
       addressed attempt cache.
 - [ ] Fake backend and fixture format.
 - [ ] Property tests for scheduler invariants; fault-injection tests.
+- [ ] Raise coverage floors now that `gru-core` exists (target ≥ 90% lines for
+      `gru-core`); add Miri coverage for the pure state machine.
 
 ## M3 — Runtime, Claude adapter, policy isolation
 
@@ -62,6 +69,9 @@ in [architecture.md](architecture.md), [security.md](security.md) and the ADRs.
       budget panel, artifacts.
 - [ ] Cross-platform hardening pass (Windows path and process tests).
 - [ ] End-to-end tests with fake backend and real temporary git repos.
+- [ ] Promote stable non-blocking quality gates (MSan, Miri) and Codecov
+      patch status to required checks where useful; evaluate CFI again as an
+      optional hardening job; keep coverage floors ratcheting upward.
 
 ## M6 — Optional container isolation and fixture tooling
 
