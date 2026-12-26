@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability privately
+    url: https://github.com/Pmalva87/gru-agent/security/advisories/new
+    about: Do not open a public issue for security problems. Use private vulnerability reporting.
+  - name: Read the design documentation first
+    url: https://github.com/Pmalva87/gru-agent/tree/main/docs
+    about: Architecture, spec format, security model, compatibility, testing and ADRs.

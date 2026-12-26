@@ -1,0 +1,191 @@
+{
+  "$defs": {
+    "Backend": {
+      "description": "Headless agent CLI used to execute a task.",
+      "oneOf": [
+        {
+          "const": "claude",
+          "description": "Claude Code (`claude -p`).",
+          "type": "string"
+        },
+        {
+          "const": "opencode",
+          "description": "OpenCode (`opencode run`).",
+          "type": "string"
+        }
+      ]
+    },
+    "RetryCondition": {
+      "description": "Failure conditions that can trigger a retry.",
+      "oneOf": [
+        {
+          "const": "schema_invalid",
+          "description": "The backend returned output that did not match `outputSchema`.",
+          "type": "string"
+        }
+      ]
+    },
+    "RetryPolicy": {
+      "additionalProperties": false,
+      "description": "Retry policy for schema-invalid structured output.",
+      "properties": {
+        "max": {
+          "default": 0,
+          "description": "Maximum retries after the first attempt, from 0 to 10. Defaults to 0.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "on": {
+          "default": [
+            "schema_invalid"
+          ],
+          "description": "Conditions that trigger a retry. Only `schema_invalid` exists in v1.",
+          "items": {
+            "$ref": "#/$defs/RetryCondition"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "TaskLimits": {
+      "additionalProperties": false,
+      "description": "Limits applied to each attempt of a task.",
+      "properties": {
+        "maxBudgetUsd": {
+          "description": "Maximum model spend for one attempt, in US dollars. Must be greater than zero.",
+          "format": "double",
+          "type": "number"
+        },
+        "timeoutSeconds": {
+          "description": "Wall-clock timeout for one attempt, from 1 to 86400 seconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "timeoutSeconds",
+        "maxBudgetUsd"
+      ],
+      "type": "object"
+    },
+    "ToolsConfig": {
+      "additionalProperties": false,
+      "description": "Tool permission patterns for a task. Deny entries take precedence over allow.",
+      "properties": {
+        "allow": {
+          "default": [],
+          "description": "Tool names or patterns the task may use. Empty means policy default (no blanket approval).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "deny": {
+          "default": [],
+          "description": "Tool names or patterns the task must never use.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "An agent task definition, stored separately from workflows and referenced by name.",
+  "properties": {
+    "$schema": {
+      "description": "Optional editor hint pointing at `schemas/task.schema.json`.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "apiVersion": {
+      "description": "Specification API version. Must be `gru/v1`.",
+      "type": "string"
+    },
+    "backend": {
+      "$ref": "#/$defs/Backend",
+      "description": "Agent CLI used to execute this task."
+    },
+    "description": {
+      "description": "Human-readable summary.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "inputSchema": {
+      "description": "JSON Schema (object at the root) describing this task's inputs."
+    },
+    "kind": {
+      "description": "Document kind. Must be `Task`.",
+      "type": "string"
+    },
+    "limits": {
+      "$ref": "#/$defs/TaskLimits",
+      "description": "Per-attempt execution limits."
+    },
+    "model": {
+      "description": "Backend-specific model name or alias. Omit to use the backend default.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "name": {
+      "description": "Task identifier (`^[a-z][a-z0-9-]*$`, at most 64 characters).",
+      "type": "string"
+    },
+    "outputSchema": {
+      "description": "JSON Schema (object at the root) describing the required structured output."
+    },
+    "prompt": {
+      "description": "Path to the task prompt template, relative to this task file.",
+      "type": "string"
+    },
+    "retry": {
+      "$ref": "#/$defs/RetryPolicy",
+      "default": {
+        "max": 0,
+        "on": [
+          "schema_invalid"
+        ]
+      },
+      "description": "Retry policy applied when structured output validation fails."
+    },
+    "systemPrompt": {
+      "description": "Optional path to a system prompt template, relative to this task file.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "tools": {
+      "$ref": "#/$defs/ToolsConfig",
+      "default": {
+        "allow": [],
+        "deny": []
+      },
+      "description": "Tool permission patterns enforced by the policy isolation layer."
+    }
+  },
+  "required": [
+    "apiVersion",
+    "kind",
+    "name",
+    "backend",
+    "prompt",
+    "inputSchema",
+    "outputSchema",
+    "limits"
+  ],
+  "title": "Task",
+  "type": "object"
+}

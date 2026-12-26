@@ -1,0 +1,54 @@
+{
+  "$schema": "../../schemas/task.schema.json",
+  "apiVersion": "gru/v1",
+  "kind": "Task",
+  "name": "review-task",
+  "description": "Review an implementation summary and return a structured verdict.",
+  "backend": "opencode",
+  "model": "anthropic/claude-sonnet-4-5",
+  "prompt": "../prompts/review.md",
+  "tools": {
+    "allow": ["Read", "Grep", "Glob"],
+    "deny": ["Bash", "Edit", "Write", "WebFetch", "WebSearch"]
+  },
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["ticket", "summary"],
+    "properties": {
+      "ticket": {
+        "type": "string",
+        "minLength": 1
+      },
+      "summary": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  },
+  "outputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["verdict", "comments"],
+    "properties": {
+      "verdict": {
+        "type": "string",
+        "enum": ["approved", "changes_requested"]
+      },
+      "comments": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "limits": {
+    "timeoutSeconds": 300,
+    "maxBudgetUsd": 1.0
+  },
+  "retry": {
+    "max": 1,
+    "on": ["schema_invalid"]
+  }
+}

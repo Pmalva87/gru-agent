@@ -1,0 +1,40 @@
+name: Feature or design request
+description: Propose a new capability or a change to the specification, engine or docs
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Large or spec-changing ideas should start as an issue so they can be discussed
+        before code is written. Spec changes usually need an ADR and regenerated schemas.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What are you trying to do that is hard or impossible today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+      description: Describe the behaviour, spec fields or workflow shapes you have in mind.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Other designs or workarounds you have thought about.
+  - type: textarea
+    id: implications
+    attributes:
+      label: Correctness, security and compatibility implications
+      description: Does this affect determinism, budgets, isolation, Windows support or the v1 spec?
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues and docs/adr before opening this request.
+          required: true

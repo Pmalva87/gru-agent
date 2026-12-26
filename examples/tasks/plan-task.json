@@ -1,0 +1,40 @@
+{
+  "$schema": "../../schemas/task.schema.json",
+  "apiVersion": "gru/v1",
+  "kind": "Task",
+  "name": "plan-task",
+  "description": "Produce an implementation plan for a ticket using read-only tools.",
+  "backend": "claude",
+  "model": "sonnet",
+  "prompt": "../prompts/plan.md",
+  "tools": {
+    "allow": ["Read", "Grep", "Glob"],
+    "deny": ["Bash", "Edit", "Write", "WebFetch", "WebSearch"]
+  },
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["ticket"],
+    "properties": {
+      "ticket": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  },
+  "outputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["plan"],
+    "properties": {
+      "plan": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  },
+  "limits": {
+    "timeoutSeconds": 300,
+    "maxBudgetUsd": 1.0
+  }
+}

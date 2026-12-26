@@ -1,0 +1,55 @@
+{
+  "$schema": "../../schemas/task.schema.json",
+  "apiVersion": "gru/v1",
+  "kind": "Task",
+  "name": "implement-task",
+  "description": "Implement a ticket in an isolated worktree from an approved plan.",
+  "backend": "claude",
+  "model": "sonnet",
+  "prompt": "../prompts/implement.md",
+  "systemPrompt": "../prompts/implementer-system.md",
+  "tools": {
+    "allow": ["Read", "Edit", "Write", "Grep", "Glob", "Bash(cargo *)"],
+    "deny": ["WebFetch", "WebSearch"]
+  },
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["ticket", "plan"],
+    "properties": {
+      "ticket": {
+        "type": "string",
+        "minLength": 1
+      },
+      "plan": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  },
+  "outputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["summary", "files"],
+    "properties": {
+      "summary": {
+        "type": "string",
+        "minLength": 1
+      },
+      "files": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "limits": {
+    "timeoutSeconds": 900,
+    "maxBudgetUsd": 3.0
+  },
+  "retry": {
+    "max": 2,
+    "on": ["schema_invalid"]
+  }
+}

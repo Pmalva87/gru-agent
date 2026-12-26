@@ -1,0 +1,76 @@
+{
+  "$schema": "../../schemas/workflow.schema.json",
+  "apiVersion": "gru/v1",
+  "kind": "Workflow",
+  "name": "implement-ticket",
+  "description": "Plan, implement, then review and summarize a ticket. The review and summary branches run in parallel.",
+  "inputs": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["ticket"],
+    "properties": {
+      "ticket": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  },
+  "steps": [
+    {
+      "id": "plan",
+      "task": "plan-task",
+      "inputs": {
+        "ticket": "${{ inputs.ticket }}"
+      }
+    },
+    {
+      "id": "implement",
+      "task": "implement-task",
+      "inputs": {
+        "ticket": "${{ inputs.ticket }}",
+        "plan": "${{ steps.plan.output.plan }}"
+      }
+    },
+    {
+      "id": "checks",
+      "parallel": [
+        {
+          "id": "review-branch",
+          "steps": [
+            {
+              "id": "review",
+              "task": "review-task",
+              "inputs": {
+                "ticket": "${{ inputs.ticket }}",
+                "summary": "${{ steps.implement.output.summary }}"
+              }
+            }
+          ]
+        },
+        {
+          "id": "summary-branch",
+          "steps": [
+            {
+              "id": "summary",
+              "task": "summarize-task",
+              "inputs": {
+                "ticket": "${{ inputs.ticket }}",
+                "summary": "${{ steps.implement.output.summary }}"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": {
+    "plan": "${{ steps.plan.output.plan }}",
+    "implementation": "${{ steps.implement.output }}",
+    "review": "${{ steps.review.output }}",
+    "summary": "${{ steps.summary.output.summary }}"
+  },
+  "limits": {
+    "maxRunBudgetUsd": 10.0,
+    "maxConcurrency": 2
+  }
+}

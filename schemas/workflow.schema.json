@@ -1,0 +1,169 @@
+{
+  "$defs": {
+    "Branch": {
+      "additionalProperties": false,
+      "description": "One branch of a parallel stage: a sequential list of task steps.",
+      "properties": {
+        "id": {
+          "description": "Branch identifier (`^[a-z][a-z0-9-]*$`), unique within the workflow.",
+          "type": "string"
+        },
+        "steps": {
+          "description": "Sequential task steps belonging to this branch. Must not be empty.",
+          "items": {
+            "$ref": "#/$defs/TaskStep"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "steps"
+      ],
+      "type": "object"
+    },
+    "ParallelStage": {
+      "additionalProperties": false,
+      "description": "A set of branches that run concurrently and join at an all-succeed barrier.",
+      "properties": {
+        "id": {
+          "description": "Stage identifier (`^[a-z][a-z0-9-]*$`), unique within the workflow.",
+          "type": "string"
+        },
+        "parallel": {
+          "description": "At least two branches. Branches cannot reference each other's steps.",
+          "items": {
+            "$ref": "#/$defs/Branch"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "parallel"
+      ],
+      "type": "object"
+    },
+    "Stage": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/TaskStep",
+          "description": "A single task step."
+        },
+        {
+          "$ref": "#/$defs/ParallelStage",
+          "description": "A block of branches that execute concurrently and join when all succeed."
+        }
+      ],
+      "description": "One stage of a workflow."
+    },
+    "TaskStep": {
+      "additionalProperties": false,
+      "description": "A step that runs one task specification.",
+      "properties": {
+        "id": {
+          "description": "Step identifier (`^[a-z][a-z0-9-]*$`), unique within the workflow.",
+          "type": "string"
+        },
+        "inputs": {
+          "additionalProperties": true,
+          "default": {},
+          "description": "Task inputs, whose values may contain `${{ ... }}` templates.",
+          "type": "object"
+        },
+        "task": {
+          "description": "Name of the task specification to execute.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "task"
+      ],
+      "type": "object"
+    },
+    "WorkflowLimits": {
+      "additionalProperties": false,
+      "description": "Run-wide limits declared by a workflow.",
+      "properties": {
+        "maxConcurrency": {
+          "description": "Maximum number of task attempts executing concurrently.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "maxRunBudgetUsd": {
+          "description": "Maximum total model spend for one run, in US dollars.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "maxRunBudgetUsd",
+        "maxConcurrency"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "An executable workflow definition.",
+  "properties": {
+    "$schema": {
+      "description": "Optional editor hint pointing at `schemas/workflow.schema.json`.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "apiVersion": {
+      "description": "Specification API version. Must be `gru/v1`.",
+      "type": "string"
+    },
+    "description": {
+      "description": "Human-readable summary.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "inputs": {
+      "description": "JSON Schema (object at the root) describing the workflow inputs."
+    },
+    "kind": {
+      "description": "Document kind. Must be `Workflow`.",
+      "type": "string"
+    },
+    "limits": {
+      "$ref": "#/$defs/WorkflowLimits",
+      "description": "Run-wide budget and concurrency limits."
+    },
+    "name": {
+      "description": "Workflow identifier (`^[a-z][a-z0-9-]*$`, at most 64 characters).",
+      "type": "string"
+    },
+    "outputs": {
+      "additionalProperties": true,
+      "default": {},
+      "description": "Workflow outputs keyed by name, rendered as templates after the last stage.",
+      "type": "object"
+    },
+    "steps": {
+      "description": "Ordered execution stages. Each stage is a task step or a parallel block.",
+      "items": {
+        "$ref": "#/$defs/Stage"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "apiVersion",
+    "kind",
+    "name",
+    "inputs",
+    "steps",
+    "limits"
+  ],
+  "title": "Workflow",
+  "type": "object"
+}

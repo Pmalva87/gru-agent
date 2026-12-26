@@ -1,0 +1,44 @@
+{
+  "$schema": "../../schemas/task.schema.json",
+  "apiVersion": "gru/v1",
+  "kind": "Task",
+  "name": "summarize-task",
+  "description": "Summarize completed work for a ticket in plain language.",
+  "backend": "opencode",
+  "model": "anthropic/claude-haiku-4-5",
+  "prompt": "../prompts/summarize.md",
+  "tools": {
+    "allow": ["Read", "Grep", "Glob"],
+    "deny": ["Bash", "Edit", "Write", "WebFetch", "WebSearch"]
+  },
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["ticket", "summary"],
+    "properties": {
+      "ticket": {
+        "type": "string",
+        "minLength": 1
+      },
+      "summary": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  },
+  "outputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["summary"],
+    "properties": {
+      "summary": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  },
+  "limits": {
+    "timeoutSeconds": 180,
+    "maxBudgetUsd": 0.5
+  }
+}

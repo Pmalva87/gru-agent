@@ -1,0 +1,36 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/gru-spec",
+    "crates/gru-core",
+    "crates/gru-journal",
+    "crates/gru-backend",
+    "crates/gru-isolation",
+    "crates/gru-tui",
+    "crates/gru-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/Pmalva87/gru-agent"
+authors = ["Pedro Correia"]
+publish = false
+
+[workspace.dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.157"
+schemars = "1.2.2"
+jsonschema = { version = "0.67.0", default-features = false }
+thiserror = "2.0.21"
+clap = { version = "4.6.10", features = ["derive"] }
+walkdir = "2.5.0"
+gru-spec = { path = "crates/gru-spec" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }

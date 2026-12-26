@@ -1,0 +1,137 @@
+# gru-agent
+
+[![CI](https://github.com/Pmalva87/gru-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/Pmalva87/gru-agent/actions/workflows/ci.yml)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
+
+A deterministic workflow engine for agentic workflows built on headless
+[Claude Code](https://claude.com/claude-code) (`claude -p`) and
+[OpenCode](https://opencode.ai) (`opencode run`) sessions.
+
+Workflows and tasks are declared as strict, schema-validated JSON specs. A pure
+Rust engine owns ordering, parallelism, retries, budgets and termination; agents
+only execute individual tasks and return structured, schema-validated outputs.
+
+> **Status: pre-alpha.** Milestones M0 (repository bootstrap) and M1
+> (specification types, generated JSON Schemas, template engine, validation CLI)
+> are implemented. The execution engine, backend adapters, journal, isolation
+> runtime and TUI are fully specified in `docs/` and tracked on the
+> [roadmap](docs/roadmap.md) but are **not implemented yet**. The `gru` binary
+> currently exposes only `validate` and `schema`. Do not use it to run agents.
+
+## What is defined here
+
+- **Specs in one format: JSON.** Workflow and task files validate against
+  JSON Schema draft 2020-12 meta-schemas generated from Rust types.
+- **Deterministic control flow.** Ordered stages and parallel all-succeed
+  barriers; no expression language in v1. Templates are strict placeholders
+  (`${{ inputs.ticket }}`, `${{ steps.plan.output.plan }}`).
+- **Tasks as the only sub-agents.** Every agent runs in its own CLI session and
+  returns an object validated against the task's `outputSchema`. Schema failures
+  retry with the validation errors as feedback, resuming the same session.
+- **Both backends behind one trait.** Claude Code and OpenCode adapters with a
+  normalized event model, driven by recorded fixtures in tests.
+- **Auditable runs.** Append-only event journal, crash resume, offline replay
+  and content-addressed attempt cache.
+- **Defense in depth for codebases.** One git worktree per task, strict per-run
+  CLI configuration and permission policy on Linux, macOS and Windows; an
+  optional container isolation tier is deferred behind a trait. See
+  [docs/security.md](docs/security.md).
+
+## Quickstart
+
+Requires Rust 1.100.1 (pinned in `rust-toolchain.toml`).
+
+```sh
+cargo run -p gru-cli -- validate examples
+cargo run -p gru-cli -- schema --check
+cargo run -p gru-cli -- schema --write
+```
+
+`validate` walks directories recursively for `*.json` files (skipping `target`,
+`.git`, `.gru`, `schemas` and `node_modules`), checks each document against its
+meta-schema, runs semantic checks and validates cross-references between
+workflows and tasks.
+
+The examples show the complete v1 grammar:
+
+- [`examples/workflows/implement-ticket.json`](examples/workflows/implement-ticket.json)
+- [`examples/tasks/implement-task.json`](examples/tasks/implement-task.json)
+- [`examples/prompts/implement.md`](examples/prompts/implement.md)
+
+```json
+{
+  "apiVersion": "gru/v1",
+  "kind": "Workflow",
+  "name": "implement-ticket",
+  "inputs": { "type": "object", "required": ["ticket"], "properties": { "ticket": { "type": "string" } } },
+  "steps": [
+    { "id": "plan", "task": "plan-task", "inputs": { "ticket": "${{ inputs.ticket }}" } },
+    { "id": "implement", "task": "implement-task", "inputs": {
+        "ticket": "${{ inputs.ticket }}", "plan": "${{ steps.plan.output.plan }}" } }
+  ],
+  "limits": { "maxRunBudgetUsd": 10.0, "maxConcurrency": 2 }
+}
+```
+
+## Documentation
+
+| Document | Contents |
+| --- | --- |
+| [docs/architecture.md](docs/architecture.md) | Layers, crate graph, run lifecycle, dependency rules |
+| [docs/spec-format.md](docs/spec-format.md) | Complete workflow/task grammar and template rules |
+| [docs/cli.md](docs/cli.md) | Implemented commands, planned commands, exit codes, state locations |
+| [docs/tui.md](docs/tui.md) | Planned terminal dashboard |
+| [docs/security.md](docs/security.md) | Threat model, isolation tiers, Windows notes |
+| [docs/compatibility.md](docs/compatibility.md) | Observed Claude/OpenCode versions and required flags |
+| [docs/testing.md](docs/testing.md) | Test strategy, fixtures, fault injection, property tests |
+| [docs/roadmap.md](docs/roadmap.md) | Milestones M0 to M6 |
+| [docs/adr/](docs/adr/) | Architecture decision records |
+
+## Repository layout
+
+```
+crates/
+  gru-spec/       typed specs, generated schemas, templates, validation (implemented)
+  gru-core/       pure deterministic state machine (M2)
+  gru-journal/    event journal, replay, content-addressed cache (M2)
+  gru-backend/    backend trait and Claude/OpenCode adapters (M3, M4)
+  gru-isolation/  worktree and policy isolation; container tier later (M3, M6)
+  gru-tui/        terminal run dashboard (M5)
+  gru-cli/        `gru` binary: validate, schema (implemented); run/resume/inspect/replay (M3+)
+schemas/          generated JSON meta-schemas (committed, checked in CI)
+examples/         example workflow, tasks and prompt templates
+docs/             design, security, compatibility and roadmap documents
+```
+
+## Development
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace --locked
+cargo run --locked -p gru-cli -- schema --check
+cargo run --locked -p gru-cli -- validate examples
+cargo deny check
+```
+
+The test suite never invokes a live model CLI. CI runs on Linux and Windows
+plus a `cargo deny` job. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Security
+
+Please report vulnerabilities privately via
+[GitHub security advisories](https://github.com/Pmalva87/gru-agent/security/advisories/new).
+The v1 isolation model is described in [docs/security.md](docs/security.md);
+the policy tier is defense in depth for trusted repositories, not a hostile-code
+security boundary.
+
+## License
+
+Licensed under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
+- MIT license ([LICENSE-MIT](LICENSE-MIT))
+
+at your option. Unless you explicitly state otherwise, any contribution
+intentionally submitted for inclusion in this project shall be dual-licensed as
+above, without any additional terms or conditions.
