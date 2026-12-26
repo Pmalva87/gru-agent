@@ -1,0 +1,3 @@
+{"type":"session_started","sessionId":"sess-nonzero","backend":"claude","flagsHash":"flags-v1"}
+{"type":"text_delta","text":"partial output"}
+{"type":"failed","message":"process crashed","exitCode":23}

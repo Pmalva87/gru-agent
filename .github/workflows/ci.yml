@@ -66,10 +66,16 @@ jobs:
         run: cargo llvm-cov report --summary-only
       - name: Build HTML report
         run: cargo llvm-cov report --html
-      - name: Check workspace floor (70% lines)
-        run: cargo llvm-cov report --fail-under-lines 70
+      - name: Check workspace floor (80% lines)
+        run: cargo llvm-cov report --fail-under-lines 80
       - name: Check gru-spec floor (75% lines)
         run: cargo llvm-cov report --package gru-spec --fail-under-lines 75
+      - name: Check gru-core floor (90% lines)
+        run: cargo llvm-cov report --package gru-core --fail-under-lines 90
+      - name: Check gru-journal floor (85% lines)
+        run: cargo llvm-cov report --package gru-journal --fail-under-lines 85
+      - name: Check gru-backend floor (90% lines)
+        run: cargo llvm-cov report --package gru-backend --fail-under-lines 90
       - name: Upload coverage artifacts
         if: always()
         uses: actions/upload-artifact@v4

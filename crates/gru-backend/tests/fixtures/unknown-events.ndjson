@@ -1,0 +1,5 @@
+{"type":"thinking","summary":"not part of the v1 event model"}
+{"type":"session_started","sessionId":"sess-unknown","backend":"opencode","flagsHash":"flags-v1"}
+{"type":"future_metric","nested":{"count":3}}
+{"type":"usage","inputTokens":10,"outputTokens":5,"costUsd":0.001}
+{"type":"completed","structured":{"value":7}}

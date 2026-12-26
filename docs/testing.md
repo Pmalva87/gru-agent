@@ -5,7 +5,7 @@ ever calling a live model CLI. Live model tests are intentionally excluded for
 now (ADR 0011). Quality gates — sanitizers, Miri and coverage — are described
 below and recorded in ADR 0015.
 
-## Current tests (M0/M1)
+## Current tests (M0–M2)
 
 `crates/gru-spec` contains 16 tests covering:
 
@@ -17,6 +17,29 @@ below and recorded in ADR 0015.
 - prompt template root restrictions;
 - directory validation: the committed `examples/` validate cleanly, and a
   temporary directory test verifies unknown-task and missing-prompt reporting.
+
+`crates/gru-core` contains 25 tests covering every state transition
+(sequence, parallel barrier, branch failure cancelling siblings, retries only
+on schema-invalid with feedback, retry exhaustion, attempt/run budgets
+including failed-attempt usage, concurrency cap, timeout/cancel, invalid
+inputs/outputs, usage monotonicity) plus `proptest` invariants over generated
+workflows (dependency order, barriers, retry bounds, budget ceilings,
+concurrency, termination).
+
+`crates/gru-journal` contains 15 tests covering journal append/open round
+trips, JSONL version/sequence/checksum fields, torn final-line recovery and
+truncation, every corruption/error case, canonical JSON/digest stability,
+metadata privacy in `RunStarted`, replay equality with live engine runs
+(success, retry, cancel, failed), crash-prefix pending commands, replay
+mismatch/ordering rejection, cache key sensitivity, immutable checksummed
+entries, schema re-validation on lookup, and `proptest` key invariants.
+
+`crates/gru-backend` contains 13 tests covering the normalized event model,
+all NDJSON fixtures, unknown event retention, missing-usage conservative
+estimation, malformed JSON/UTF-8/fields, empty/CRLF/truncated streams, terminal
+failure mapping, line/stream/output caps, session continuity and scripted
+fault injection through `FakeBackend`, plus a `proptest` parser no-panic
+sweep.
 
 ### Checks run in CI
 
@@ -69,7 +92,7 @@ use-after-free, leaks, uninitialized reads and data races.
 | ASan + LSan | `RUSTFLAGS="-Zsanitizer=address -Cdebuginfo=2"`, `ASAN_OPTIONS=detect_leaks=1:abort_on_error=1`, `LSAN_OPTIONS=detect_leaks=1` | **yes** | Catches out-of-bounds, use-after-free, double-free and leaks. Most valuable for dependencies and the future process/exec runtime. Runs all workspace targets. |
 | TSan | `RUSTFLAGS="-Zsanitizer=thread -Cdebuginfo=2"`, `TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1` | **yes** | Detects data races and some lock misuse. Mostly a smoke gate until async/concurrency lands in M2/M3, then essential for the journal, scheduler and parallel branches. Runs all workspace targets. |
 | MSan | `RUSTFLAGS="-Zsanitizer=memory -Zsanitizer-memory-track-origins -Cdebuginfo=2"`, `MSAN_OPTIONS=halt_on_error=1:exit_code=86` | no | Detects use of uninitialized memory with origin tracking. Kept non-blocking initially because whole-tree instrumentation can surface issues in third-party crates or std and may need triage; promote to blocking once its signal is stable. |
-| Miri | `cargo miri test --locked -p gru-spec --lib template::` | no | Interprets Rust MIR and checks aliasing/Stacked Borrows, uninitialized values, invalid casts and other UB that ASan cannot see. Scoped to pure template tests because Miri is very slow and does not support all filesystem/process/FFI behaviour needed by other tests. Expand to `gru-core` (pure state machine) and other pure modules as they land. |
+| Miri | `cargo miri test --locked -p gru-spec --lib template::` and `cargo miri test --locked -p gru-core --lib tests::` | no | Interprets Rust MIR and checks aliasing/Stacked Borrows, uninitialized values, invalid casts and other UB that ASan cannot see. Scoped to pure template and engine tests because Miri is very slow and does not support all filesystem/process/FFI behaviour needed by other tests; the slow scheduling proptest is ignored under Miri. Expand to other pure modules as they land. |
 
 ### CFI (not enabled yet)
 
@@ -120,9 +143,11 @@ CARGO_TARGET_DIR=target/msan RUSTUP_TOOLCHAIN=nightly-2026-12-25 \
   MSAN_OPTIONS="halt_on_error=1:exit_code=86" \
   cargo test -Zbuild-std --target x86_64-unknown-linux-gnu --workspace --locked --all-targets
 
-# Miri (pure template tests)
+# Miri (pure template and engine tests)
 CARGO_TARGET_DIR=target/miri RUSTUP_TOOLCHAIN=nightly-2026-12-25 \
   cargo miri test --locked -p gru-spec --lib template::
+CARGO_TARGET_DIR=target/miri RUSTUP_TOOLCHAIN=nightly-2026-12-25 \
+  cargo miri test --locked -p gru-core --lib tests::
 ```
 
 If ASan or TSan aborts on a newer kernel with an "unexpected memory mapping"
@@ -177,22 +202,24 @@ pull request:
 
 1. runs the workspace tests with coverage and writes `target/lcov.info`;
 2. prints a summary and builds `target/llvm-cov/html`;
-3. enforces the **workspace line floor: 70%**;
-4. enforces the **`gru-spec` package line floor: 75%**;
+3. enforces the **workspace line floor: 80%**;
+4. enforces package line floors: **`gru-spec` 75%**, **`gru-core` 90%**,
+   **`gru-journal` 85%**, **`gru-backend` 90%**;
 5. uploads `target/lcov.info` and `target/llvm-cov/html` as the
    `coverage-report` artifact even if a gate fails;
 6. uploads to Codecov if the optional `CODECOV_TOKEN` repository secret is set.
 
-Baseline measured on M0/M1 (2026-12-26): **74.67% lines workspace-wide** and
-**78.40% lines for `gru-spec`**. Floors are set a few points below the baseline
+Baseline measured after M2 (2026-12-26): **84.67% lines workspace-wide**,
+`gru-spec` **78.40%**, `gru-core` **95.18%**, `gru-journal` **86.33%** and
+`gru-backend` **91.67%**. Floors are set a few points below the baseline
 so formatting-only or CI-tooling PRs do not go red while still catching
 regressions; the `gru-cli/src/main.rs` binary currently has 0% coverage and the
-stub crates have no code. Ratchet policy:
+remaining stub crates have no code. Ratchet policy:
 
 - raise a floor when the baseline moves up; never lower a floor without a
   documented reason in the PR;
-- eventually hold `gru-core` at **≥ 90%** and `gru-spec` at **≥ 85–90%** lines
-  as the engine and runtime tests land;
+- hold `gru-core` at **≥ 90%** (currently 95.18%) and raise `gru-spec` toward
+  **≥ 85–90%** lines as runtime tests land;
 - gate pure logic per package. Workspace totals are diluted by empty/glue
   crates and adapter shells, so per-package floors are more honest;
 - keep adapters split into a pure parser (fixture-tested and covered) plus a
@@ -212,9 +239,9 @@ artifacts still work, and no Codecov status check is created. The upload uses
 is configured, make the patch status a required check (and revisit making
 MSan/Miri blocking once they have a stable signal) through branch protection.
 
-## Planned tests by layer
+## Tests by layer
 
-### `gru-core` (M2)
+### `gru-core` (implemented in M2)
 
 - Unit tests for every transition: sequential success/failure, parallel
   barrier success, branch failure cancels siblings, retry allowance exhausted,
@@ -228,9 +255,10 @@ MSan/Miri blocking once they have a stable signal) through branch protection.
   - every reachable run reaches a terminal state within bounded events;
   - replaying the same journal produces the same decision sequence.
 - Exhaustive small-graph enumeration for stage orderings.
-- Run Miri on the pure state machine once it exists.
+- Run Miri on the pure state machine once it exists (enabled in M2; the
+  proptest is skipped under Miri for speed).
 
-### `gru-journal` (M2)
+### `gru-journal` (implemented in M2)
 
 - Append/flush/read round trips, including torn final line recovery.
 - Replay equals live state for recorded journals.
@@ -238,7 +266,7 @@ MSan/Miri blocking once they have a stable signal) through branch protection.
   input/spec/base commit change.
 - Cache never returns failed or schema-invalid attempts.
 
-### `gru-backend` (M3/M4)
+### `gru-backend` (protocol/fake/fixtures implemented in M2; live adapters M3/M4)
 
 - **Fake backend** plus recorded NDJSON fixtures for every case listed in
   [compatibility.md](compatibility.md).

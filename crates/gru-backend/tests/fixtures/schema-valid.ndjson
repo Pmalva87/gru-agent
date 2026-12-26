@@ -1,0 +1,3 @@
+{"type":"session_started","sessionId":"sess-retry","backend":"claude","flagsHash":"flags-v1"}
+{"type":"usage","inputTokens":45,"outputTokens":12,"costUsd":0.005}
+{"type":"completed","structured":{"value":42}}

@@ -1,0 +1,3 @@
+{"type":"session_started","sessionId":"sess-missing-output","backend":"claude","flagsHash":"flags-v1"}
+{"type":"usage","inputTokens":10,"outputTokens":5,"costUsd":0.001}
+{"type":"completed","text":"forgot the structured object"}

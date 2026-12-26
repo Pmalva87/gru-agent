@@ -1,0 +1,2 @@
+{"type":"session_started","sessionId":"sess-failed","backend":"claude","flagsHash":"flags-v1"}
+{"type":"failed","message":"request rejected"}

@@ -81,6 +81,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           prefix-key: miri
-      - name: Run Miri on pure template tests (non-blocking)
+      - name: Run Miri on pure template and engine tests (non-blocking)
         continue-on-error: true
-        run: "cargo +nightly-2026-12-25 miri test --locked -p gru-spec --lib template::"
+        run: |
+          cargo +nightly-2026-12-25 miri test --locked -p gru-spec --lib template::
+          cargo +nightly-2026-12-25 miri test --locked -p gru-core --lib tests::

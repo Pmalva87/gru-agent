@@ -1,0 +1,6 @@
+{"type":"session_started","sessionId":"sess-valid","backend":"claude","model":"test-model","flagsHash":"flags-v1"}
+{"type":"text_delta","text":"working"}
+{"type":"tool_call","name":"read","inputDigest":"sha256-input"}
+{"type":"tool_result","toolCallId":"call-1","isError":false}
+{"type":"usage","inputTokens":120,"outputTokens":30,"costUsd":0.0123}
+{"type":"completed","text":"done","structured":{"value":42}}

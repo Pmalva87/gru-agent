@@ -11,12 +11,13 @@ Workflows and tasks are declared as strict, schema-validated JSON specs. A pure
 Rust engine owns ordering, parallelism, retries, budgets and termination; agents
 only execute individual tasks and return structured, schema-validated outputs.
 
-> **Status: pre-alpha.** Milestones M0 (repository bootstrap) and M1
-> (specification types, generated JSON Schemas, template engine, validation CLI)
-> are implemented. The execution engine, backend adapters, journal, isolation
-> runtime and TUI are fully specified in `docs/` and tracked on the
-> [roadmap](docs/roadmap.md) but are **not implemented yet**. The `gru` binary
-> currently exposes only `validate` and `schema`. Do not use it to run agents.
+> **Status: pre-alpha.** Milestones M0 (repository bootstrap), M1
+> (specification layer) and M2 (pure engine, journal/cache, backend protocol
+> with fake backend and fixtures) are implemented. The runtime loop, live
+> Claude/OpenCode adapters, policy isolation, CLI run commands and TUI are
+> specified in `docs/` and tracked on the [roadmap](docs/roadmap.md) but are
+> **not implemented yet**. The `gru` binary currently exposes only `validate`
+> and `schema`. Do not use it to run agents.
 
 ## What is defined here
 
@@ -96,9 +97,9 @@ The examples show the complete v1 grammar:
 ```
 crates/
   gru-spec/       typed specs, generated schemas, templates, validation (implemented)
-  gru-core/       pure deterministic state machine (M2)
-  gru-journal/    event journal, replay, content-addressed cache (M2)
-  gru-backend/    backend trait and Claude/OpenCode adapters (M3, M4)
+  gru-core/       pure deterministic state machine (implemented)
+  gru-journal/    event journal, replay, content-addressed cache (implemented)
+  gru-backend/    backend trait, NDJSON parser, fake backend (implemented); live adapters (M3, M4)
   gru-isolation/  worktree and policy isolation; container tier later (M3, M6)
   gru-tui/        terminal run dashboard (M5)
   gru-cli/        `gru` binary: validate, schema (implemented); run/resume/inspect/replay (M3+)
@@ -128,8 +129,9 @@ how to run them locally):
 - `.github/workflows/sanitizers.yml`: pinned nightly `nightly-2026-12-25`,
   ASan + LSan and TSan (blocking), plus MSan and Miri (non-blocking).
 - `ci.yml` `coverage` job: `cargo-llvm-cov` 0.9.4 on stable, workspace line
-  floor 70%, `gru-spec` line floor 75%, uploaded lcov/HTML artifacts and an
-  optional Codecov upload when `CODECOV_TOKEN` is configured.
+  floor 80%, `gru-spec` 75%, `gru-core` 90%, `gru-journal` 85%,
+  `gru-backend` 90%, uploaded lcov/HTML artifacts and an optional Codecov
+  upload when `CODECOV_TOKEN` is configured.
 
 The test suite never invokes a live model CLI. CI runs on Linux and Windows
 plus `cargo deny`, sanitizers and coverage. See

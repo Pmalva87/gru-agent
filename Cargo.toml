@@ -27,7 +27,10 @@ jsonschema = { version = "0.67.0", default-features = false }
 thiserror = "2.0.21"
 clap = { version = "4.6.10", features = ["derive"] }
 walkdir = "2.5.0"
+sha2 = "0.10"
+proptest = "1"
 gru-spec = { path = "crates/gru-spec" }
+gru-core = { path = "crates/gru-core" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

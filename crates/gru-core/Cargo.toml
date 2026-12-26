@@ -11,3 +11,13 @@ description = "Pure deterministic workflow state machine for gru-agent"
 
 [lints]
 workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+jsonschema.workspace = true
+gru-spec.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

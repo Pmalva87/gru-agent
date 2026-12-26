@@ -116,16 +116,19 @@ Backoff is not needed because the retry is driven by a completed attempt.
 - Cancellation is cooperative plus forced: signal the child, then terminate the
   whole process tree (Unix process group, Windows Job Object).
 
-## Backend abstraction (planned, M3/M4)
+## Backend abstraction (protocol implemented in M2; live adapters in M3/M4)
 
 ```rust
-#[async_trait]
 pub trait Backend {
-    async fn run(&self, request: AttemptRequest) -> Result<AttemptOutcome, BackendError>;
-    async fn resume(&self, session: SessionRef, feedback: String, request: AttemptRequest)
-        -> Result<AttemptOutcome, BackendError>;
+    fn name(&self) -> &str;
+    fn version(&self) -> &str;
+    fn run(&mut self, request: &AttemptRequest) -> Result<AttemptResult, BackendError>;
 }
 ```
+
+The synchronous trait and normalized events are implemented in `gru-backend`.
+M3/M4 process adapters wrap these calls with spawning, cancellation and timeout
+enforcement while returning the same normalized result.
 
 Adapters translate backend JSON streams into a normalized event enum:
 
@@ -158,13 +161,15 @@ incomplete attempts and never panic on malformed model output.
 
 See [spec-format.md](spec-format.md) for the complete reference.
 
-## Journal and cache (planned, M2)
+## Journal and cache (implemented, M2)
 
 Each run has a directory under the user state directory (never in the repo)
 containing an append-only `journal.jsonl`, attempt artifacts and logs. Journal
 records carry a schema version, run id, sequence number and checksummed payload.
-Writes are flushed and fsync'd on Unix and flushed before atomic rename on
-Windows.
+Appends are flushed to disk (Unix fsync / Windows flush-before-rename behavior
+for cache entries). Opening truncates an unterminated trailing line and fails
+loudly on corrupt complete lines, checksum mismatches or broken sequence. See
+ADR 0008 and ADR 0016.
 
 Attempt cache key:
 
@@ -174,7 +179,8 @@ sha256(spec_canonical_json || resolved_inputs_json || backend_name ||
 ```
 
 A cache hit is only reused for successful, schema-valid outputs and is recorded
-in the journal as a cache event.
+in the journal as a cache event. Cache entries are immutable, checksummed and
+re-validated against the current output schema on lookup.
 
 ## Portable process handling
 
@@ -190,11 +196,19 @@ in the journal as a cache event.
 
 ## Current implementation status
 
-Implemented in M0/M1 under `crates/gru-spec` and `crates/gru-cli`:
+Implemented in M0–M2 under `crates/gru-spec`, `crates/gru-core`,
+`crates/gru-journal`, `crates/gru-backend` and `crates/gru-cli`:
 
 - spec model and meta-schema generation,
 - template parser, linter and renderer,
-- `gru validate` and `gru schema`.
+- `gru validate` and `gru schema`,
+- pure deterministic engine (`RunEngine`) with retries, budgets, concurrency,
+  cancellation and outputs,
+- versioned checksummed journal, torn-line recovery, replay and
+  content-addressed attempt cache,
+- backend trait, normalized event model, strict NDJSON fixture parser and
+  deterministic fake backend.
 
-Everything else in this document is a specification for M2–M6 and is not yet
-available in the binary.
+Everything else in this document (runtime loop wiring, live Claude/OpenCode
+adapters, process/policy isolation, CLI run commands and TUI) is a
+specification for M3–M6 and is not yet available in the binary.

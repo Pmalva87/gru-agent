@@ -32,16 +32,18 @@ in [architecture.md](architecture.md), [security.md](security.md) and the ADRs.
       `gru schema --write|--check`.
 - [x] Example workflow, tasks and prompts; unit tests; CI schema drift check.
 
-## M2 — Pure engine and journal
+## M2 — Pure engine and journal (complete)
 
-- [ ] `gru-core` state machine: ordered stages, parallel all-succeed barrier,
+- [x] `gru-core` state machine: ordered stages, parallel all-succeed barrier,
       retries with feedback, budgets, concurrency accounting, cancellation.
-- [ ] `gru-journal`: append-only JSONL, flush/recovery, replay, content-
+- [x] `gru-journal`: append-only JSONL, flush/recovery, replay, content-
       addressed attempt cache.
-- [ ] Fake backend and fixture format.
-- [ ] Property tests for scheduler invariants; fault-injection tests.
-- [ ] Raise coverage floors now that `gru-core` exists (target ≥ 90% lines for
-      `gru-core`); add Miri coverage for the pure state machine.
+- [x] Fake backend, normalized event model, strict NDJSON fixture parser and
+      fixtures.
+- [x] Property tests for scheduler invariants; fault-injection tests.
+- [x] Raise coverage floors now that `gru-core` exists (workspace 80%,
+      `gru-core` 90%, `gru-journal` 85%, `gru-backend` 90% lines); added Miri
+      coverage for the pure state machine.
 
 ## M3 — Runtime, Claude adapter, policy isolation
 

@@ -1,0 +1,2 @@
+{"type":"session_started","sessionId":"sess-incomplete","backend":"claude","flagsHash":"flags-v1"}
+{"type":"text_delta","text":"still running"}

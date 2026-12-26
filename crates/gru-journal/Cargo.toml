@@ -11,3 +11,15 @@ description = "Append-only run journal, replay and content-addressed cache for g
 
 [lints]
 workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+jsonschema.workspace = true
+gru-spec.workspace = true
+gru-core.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

@@ -1,0 +1,2 @@
+{"type":"session_started","sessionId":"sess-cost-fallback","backend":"claude","flagsHash":"flags-v1"}
+{"type":"completed","costUsd":0.25,"structured":{"value":5}}
