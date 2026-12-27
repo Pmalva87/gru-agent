@@ -402,9 +402,12 @@ dependencies = [
 name = "gru-backend"
 version = "0.1.0"
 dependencies = [
+ "gru-isolation",
  "proptest",
+ "rustix",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror",
 ]
 
@@ -413,8 +416,15 @@ name = "gru-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "gru-backend",
+ "gru-core",
+ "gru-isolation",
+ "gru-journal",
  "gru-spec",
+ "jsonschema",
+ "serde",
  "serde_json",
+ "thiserror",
 ]
 
 [[package]]
@@ -432,6 +442,10 @@ dependencies = [
 [[package]]
 name = "gru-isolation"
 version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "thiserror",
+]
 
 [[package]]
 name = "gru-journal"

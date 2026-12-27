@@ -80,10 +80,12 @@ A **run** instantiates one workflow with concrete inputs and is pinned to a git
 base commit. A run contains **stages** in declaration order:
 
 - A task stage executes one attempt at a time for its step.
-- A parallel stage starts every branch concurrently (bounded by
-  `maxConcurrency`) and joins when all branches succeed. If a branch fails after
+- A parallel stage is modeled as concurrent branches bounded by
+  `maxConcurrency` and joins when all branches succeed. If a branch fails after
   exhausting retries, the engine cancels sibling branches and fails the stage.
-  No further stages or outputs run.
+  No further stages or outputs run. The M3 runtime executes queued attempts
+  sequentially in deterministic command order; live parallel execution and
+  cancellation are wired end-to-end in M5.
 
 Each **attempt** is one CLI session for one task invocation with:
 
@@ -96,6 +98,13 @@ Terminal run states: `succeeded`, `failed` (task error, schema failure after
 retries, budget exceeded, cancellation) and `cancelled` (operator request).
 Crash recovery: on restart the runtime replays the journal to rebuild the state
 and resumes the next unfinished effect without re-running completed steps.
+
+Each step gets one git worktree and branch (`gru/<run-id>/<step-id>`) created
+from the run's pinned base commit. A reused worktree on resume/retry must be on
+that branch, contain the pinned base as an ancestor, and deliberately keeps
+uncommitted edits from the interrupted attempt. M3 does not merge task branches
+into the main checkout or into other steps' worktrees; branches remain for
+operator inspection and future engine-owned merge/cherry-pick decisions.
 
 ### Retry semantics
 
@@ -116,19 +125,27 @@ Backoff is not needed because the retry is driven by a completed attempt.
 - Cancellation is cooperative plus forced: signal the child, then terminate the
   whole process tree (Unix process group, Windows Job Object).
 
-## Backend abstraction (protocol implemented in M2; live adapters in M3/M4)
+## Backend abstraction (protocol M2; Claude adapter M3; OpenCode M4)
 
 ```rust
 pub trait Backend {
     fn name(&self) -> &str;
     fn version(&self) -> &str;
     fn run(&mut self, request: &AttemptRequest) -> Result<AttemptResult, BackendError>;
+    fn run_observed(
+        &mut self,
+        request: &AttemptRequest,
+        observer: &mut dyn FnMut(&BackendEvent) -> Result<(), BackendError>,
+    ) -> Result<AttemptResult, BackendError>;
 }
 ```
 
 The synchronous trait and normalized events are implemented in `gru-backend`.
-M3/M4 process adapters wrap these calls with spawning, cancellation and timeout
-enforcement while returning the same normalized result.
+The M3 Claude adapter and the shared process wrapper spawn with explicit argv,
+stream complete stdout lines to an observer as they arrive, enforce
+timeouts/cancellation and line/stream/output caps, and return the same
+normalized result. The default `run_observed` implementation reports the final
+event list from `run` (used by `FakeBackend`).
 
 Adapters translate backend JSON streams into a normalized event enum:
 
@@ -141,9 +158,14 @@ Adapters translate backend JSON streams into a normalized event enum:
 - `Failed { message }`
 - `Unknown(Value)` — retained in the journal, ignored by the engine
 
-Raw NDJSON lines are always journaled before normalization. Parsers tolerate
-unknown event types and line-size limits, reject truncated final lines as
-incomplete attempts and never panic on malformed model output.
+The runtime journals each normalized backend event synchronously through the
+observer (as a `RawBackendEvent` journal record) as soon as it is translated,
+before the engine applies the attempt outcome; raw CLI stdout lines are never
+persisted. Text, failure messages, unknown payloads and diagnostics are
+redacted first, tool inputs are hashed, and structured outputs are stored only
+after parsing. Parsers tolerate unknown event types and line-size limits, reject
+truncated final lines as incomplete attempts and never panic on malformed model
+output.
 
 ## Specification and templates
 
@@ -182,33 +204,54 @@ A cache hit is only reused for successful, schema-valid outputs and is recorded
 in the journal as a cache event. Cache entries are immutable, checksummed and
 re-validated against the current output schema on lookup.
 
+Runtime journal ordering: the initial `RunStarted` is followed by the
+`Decision` for `start`; each engine fact is appended as `EngineEvent`
+immediately followed by its deterministic `Decision` before the resulting
+commands execute. Streaming usage events follow the same event/decision pair
+rule and can short-circuit a live backend when a budget ceiling is crossed.
+Because the cache key includes the backend version and flags digest, the
+runtime prepares isolation and probes the backend version before cache lookup;
+a cache hit avoids spawning a model session but still pays setup and version
+probe. A cache hit for an attempt that previously crashed in flight completes
+with the usage baseline already committed in the journal so recorded spend is
+never lowered.
+
 ## Portable process handling
 
 - Spawn CLIs with explicit argv, never through a shell.
 - Set working directory to the task worktree and clear the environment,
   re-adding an allowlist plus backend credentials (see `docs/security.md`).
 - Cap captured stream sizes and enforce timeouts.
-- On Unix use `setsid`/process groups; on Windows assign the child tree to a Job
-  Object so termination is complete.
+- On Unix place the child in its own process group and terminate the group
+  (SIGTERM then SIGKILL); on Windows M3 uses `taskkill /PID <pid> /T /F` with a
+  direct-kill fallback. Assigning a Windows Job Object is deferred to the M5
+  cross-platform hardening pass.
 - Canonicalize paths before containment checks; handle Windows `\\?\` prefixes,
   junctions, case-insensitive comparison and UNC paths.
 - Set `core.autocrlf=false` on engine-created worktrees for deterministic diffs.
 
 ## Current implementation status
 
-Implemented in M0–M2 under `crates/gru-spec`, `crates/gru-core`,
-`crates/gru-journal`, `crates/gru-backend` and `crates/gru-cli`:
+Implemented in M0–M3 under `crates/gru-spec`, `crates/gru-core`,
+`crates/gru-journal`, `crates/gru-backend`, `crates/gru-isolation` and
+`crates/gru-cli`:
 
-- spec model and meta-schema generation,
-- template parser, linter and renderer,
-- `gru validate` and `gru schema`,
+- spec model, meta-schema generation, template parser/linter/renderer, runtime
+  spec loader and `gru validate` / `gru schema`;
 - pure deterministic engine (`RunEngine`) with retries, budgets, concurrency,
-  cancellation and outputs,
+  cancellation and outputs;
 - versioned checksummed journal, torn-line recovery, replay and
-  content-addressed attempt cache,
-- backend trait, normalized event model, strict NDJSON fixture parser and
-  deterministic fake backend.
+  content-addressed attempt cache;
+- backend trait, normalized event model, strict NDJSON fixture parser,
+  deterministic fake backend, shared process wrapper and the Claude Code
+  adapter;
+- policy-tier isolation: per-step git worktrees/branches, strict env allowlist
+  and scratch home, tool policy defaults, path containment, secret redaction
+  and terminal sanitization;
+- runtime loop and CLI commands `gru run`, `gru resume`, `gru inspect` and
+  `gru replay` (with `--dry-run`).
 
-Everything else in this document (runtime loop wiring, live Claude/OpenCode
-adapters, process/policy isolation, CLI run commands and TUI) is a
-specification for M3–M6 and is not yet available in the binary.
+Still future milestones: OpenCode adapter (M4); live parallel execution,
+`gru-tui` dashboard, Windows Job Objects and cross-platform hardening (M5);
+container tier and `gru smoke` fixture recorder (M6). M3 executes attempts
+sequentially and does not automatically merge task branches.

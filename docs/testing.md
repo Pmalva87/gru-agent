@@ -5,9 +5,9 @@ ever calling a live model CLI. Live model tests are intentionally excluded for
 now (ADR 0011). Quality gates — sanitizers, Miri and coverage — are described
 below and recorded in ADR 0015.
 
-## Current tests (M0–M2)
+## Current tests (M0–M3)
 
-`crates/gru-spec` contains 16 tests covering:
+`crates/gru-spec` contains 20 tests covering:
 
 - template parsing, escaping, whole-value type preservation, nested fields and
   array indices, error cases;
@@ -16,7 +16,10 @@ below and recorded in ADR 0015.
   visibility);
 - prompt template root restrictions;
 - directory validation: the committed `examples/` validate cleanly, and a
-  temporary directory test verifies unknown-task and missing-prompt reporting.
+  temporary directory test verifies unknown-task and missing-prompt reporting;
+- runtime spec loaders: workflow/task file loading, prompt and system-prompt
+  rendering, kind/JSON/I/O errors, task catalog directory scans (ignoring
+  non-task JSON), duplicate detection and default task path resolution.
 
 `crates/gru-core` contains 25 tests covering every state transition
 (sequence, parallel barrier, branch failure cancelling siblings, retries only
@@ -34,12 +37,39 @@ metadata privacy in `RunStarted`, replay equality with live engine runs
 mismatch/ordering rejection, cache key sensitivity, immutable checksummed
 entries, schema re-validation on lookup, and `proptest` key invariants.
 
-`crates/gru-backend` contains 13 tests covering the normalized event model,
-all NDJSON fixtures, unknown event retention, missing-usage conservative
+`crates/gru-backend` contains 29 active unit tests (plus one ignored process
+helper entry point used by subprocess tests) covering the normalized event
+model, all NDJSON fixtures, unknown event retention, missing-usage conservative
 estimation, malformed JSON/UTF-8/fields, empty/CRLF/truncated streams, terminal
 failure mapping, line/stream/output caps, session continuity and scripted
 fault injection through `FakeBackend`, plus a `proptest` parser no-panic
-sweep.
+sweep. M3 additions cover the bounded process wrapper (streaming lines,
+stdin writing, non-zero exits, timeout and cancellation, Unix process-group
+grandchild termination, callback errors, stderr truncation and line/stream
+caps), the Claude adapter (strict flag/args generation, flags hash, stream
+translation for text/tool/usage/errors, redaction, CRLF/blank lines, missing
+usage estimates and spawn/non-zero failures) and `run_observed` streaming.
+
+`crates/gru-isolation` contains 12 tests covering canonical path containment
+(including symlink escape rejection and normalization), env allowlist/scratch
+home setup, secret redaction and terminal sanitization, tool policy
+(deny-wins, default network denial, globs, empty allow = deny), and real git
+worktree lifecycle (pinned base, dirty-tree refusal, branch/hook/autocrlf
+configuration, reuse conflict checks, preserved uncommitted work on reuse and
+branch retention after removal).
+
+`crates/gru-cli` contains 18 integration tests under `tests/runtime.rs` driven
+by temporary git repositories, `FakeBackend` and (on Unix) local fake Claude
+shell scripts. They cover successful runs, manifest/journal/output/cache
+persistence, cache hits (including preserving usage baseline after a crashed
+in-flight attempt), schema-invalid retries resuming a session with feedback,
+non-retried failures and cache exclusion, backend error mapping/redaction,
+streaming usage journaling and budget-overrun cancellation of live scripts,
+isolated worktree/scratch/env/policy preparation, dry-run without state or
+worktrees, crash-prefix resume (including committing pending decisions),
+parallel-stage deterministic sequencing and sibling cancellation, validation
+and missing-run errors, and CLI `run`/`resume`/`inspect`/`replay`/`schema`/
+`validate` behavior including exit codes and JSON output.
 
 ### Checks run in CI
 
@@ -161,8 +191,9 @@ runner, lower `vm.mmap_rnd_bits` to 28.
   schema and validation jobs.
 - They execute the same unit tests as normal CI with instrumentation; they do
   not add new behavioural assertions, and they never invoke live model CLIs.
-- TSan and MSan have limited value until concurrency and more runtime code
-  exist; the jobs are in place now so they are validated before M2/M3 lands.
+- M3 adds threads/channels in the shared process wrapper and journaled runtime
+  loops; TSan now covers that code under the same workspace test run. MSan
+  still has limited value until more FFI/unsafe dependencies are exercised.
 - Miri covers only the selected pure tests, not the whole workspace.
 - CFI is not enabled yet (see above); if added later it will be non-blocking and
   optional hardening rather than a correctness requirement.
@@ -209,21 +240,24 @@ pull request:
    `coverage-report` artifact even if a gate fails;
 6. uploads to Codecov if the optional `CODECOV_TOKEN` repository secret is set.
 
-Baseline measured after M2 (2026-12-26): **84.67% lines workspace-wide**,
-`gru-spec` **78.40%**, `gru-core` **95.18%**, `gru-journal` **86.33%** and
-`gru-backend` **91.67%**. Floors are set a few points below the baseline
-so formatting-only or CI-tooling PRs do not go red while still catching
-regressions; the `gru-cli/src/main.rs` binary currently has 0% coverage and the
-remaining stub crates have no code. Ratchet policy:
+Baseline measured after M3 (2026-12-27): **87.24% lines workspace-wide**,
+`gru-spec` **84.11%**, `gru-core` **95.18%**, `gru-journal` **85.94%**,
+`gru-backend` **93.18%**, `gru-isolation` **88.84%** and `gru-cli` **78.32%**
+(including CLI runtime wiring and integration tests; `gru-tui` still has no
+code). Floors remain workspace 80%, `gru-spec` 75%, `gru-core` 90%,
+`gru-journal` 85% and `gru-backend` 90%; they are set a few points below the
+baseline so formatting-only or CI-tooling PRs do not go red while still
+catching regressions. Ratchet policy:
 
 - raise a floor when the baseline moves up; never lower a floor without a
   documented reason in the PR;
-- hold `gru-core` at **≥ 90%** (currently 95.18%) and raise `gru-spec` toward
-  **≥ 85–90%** lines as runtime tests land;
-- gate pure logic per package. Workspace totals are diluted by empty/glue
-  crates and adapter shells, so per-package floors are more honest;
-- keep adapters split into a pure parser (fixture-tested and covered) plus a
-  thin process-spawning shell, rather than excluding adapter code wholesale;
+- hold `gru-core` at **≥ 90%** (currently 95.18%) and consider adding floors
+  for `gru-isolation`/`gru-cli` as M5 hardens them;
+- gate pure logic per package. Workspace totals are diluted by the empty
+  `gru-tui` stub, so per-package floors are more honest;
+- keep adapters split into a pure parser/translator (fixture-tested and
+  covered) plus a thin process-spawning shell, rather than excluding adapter
+  code wholesale;
 - exclude only `tests/` and `benches/` in `codecov.yml`; do not exclude
   production error paths just to improve a number.
 
@@ -266,7 +300,7 @@ MSan/Miri blocking once they have a stable signal) through branch protection.
   input/spec/base commit change.
 - Cache never returns failed or schema-invalid attempts.
 
-### `gru-backend` (protocol/fake/fixtures implemented in M2; live adapters M3/M4)
+### `gru-backend` (protocol/fake/fixtures in M2; Claude adapter and process wrapper in M3; OpenCode in M4)
 
 - **Fake backend** plus recorded NDJSON fixtures for every case listed in
   [compatibility.md](compatibility.md).
@@ -275,19 +309,25 @@ MSan/Miri blocking once they have a stable signal) through branch protection.
   non-zero exit after partial output.
 - Parser never panics on arbitrary bytes (fuzz-style input sweep or proptest).
 
-### Runtime and isolation (M3)
+### Runtime and isolation (implemented in M3)
 
-- Worktree creation/cleanup against real temporary git repositories.
-- Policy checks: writes outside worktree denied, sibling-branch isolation,
-  env scrub allowlist verified from inside a test helper process, Windows path
-  normalization cases (case, junctions, `\\?\`) behind platform-specific tests.
-- Process-tree termination tests on Unix (process group) and Windows (Job
-  Object) using a helper process that spawns a grandchild.
-- Budget overrun cancels the child and records spend.
+- Worktree creation/cleanup against real temporary git repositories, including
+  pinned base checks, hook bypass and reuse/dirty-work preservation.
+- Policy checks: containment/symlink escape rejection, env scrub allowlist,
+  default tool denies, redaction and terminal sanitization. Windows-specific
+  junction/verbatim-path cases remain in the M5 cross-platform hardening pass.
+- Process-tree termination: Unix process-group test verifies a spawned
+  grandchild is killed on timeout; the direct-child fallback runs on all
+  platforms (Windows uses `taskkill /T /F` plus direct kill; Job Objects are
+  planned for M5).
+- Streaming usage budget overrun cancels a live child early and records spend.
+- Runtime integration tests use temporary git repos and `FakeBackend`; Unix
+  tests additionally exercise the real process wrapper through local fake
+  Claude scripts without credentials or a live model CLI.
 
-### CLI and TUI (M3/M5)
+### CLI and TUI (CLI implemented in M3; TUI M5)
 
-- CLI integration tests using a fake backend.
+- CLI integration tests using a fake backend and fake Claude scripts.
 - Snapshot tests for validation diagnostics.
 - TUI state rendering tests against synthetic journals; no real terminal
   needed (ratatui `TestBackend`).

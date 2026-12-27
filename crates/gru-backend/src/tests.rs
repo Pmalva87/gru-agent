@@ -498,11 +498,185 @@ fn fixture_result_can_flow_into_retry_request_shape() {
     ));
 }
 
+#[test]
+fn attempt_usage_constructors_expose_zero_and_new() {
+    let zero = AttemptUsage::zero();
+    assert_eq!(zero.input_tokens, 0);
+    assert_eq!(zero.output_tokens, 0);
+    assert_eq!(zero.cost_usd, 0.0);
+    assert!(!zero.estimated);
+    let usage = AttemptUsage::new(10, 2, 0.01);
+    assert_eq!(usage.input_tokens, 10);
+    assert_eq!(usage.output_tokens, 2);
+    assert_eq!(usage.cost_usd, 0.01);
+}
+
+#[test]
+fn claude_stream_handles_crlf_blocks_and_fallback_usage() {
+    use gru_isolation::{Redactor, ToolPolicy};
+
+    let raw = b"{\"type\":\"system\"}\r\n{\"type\":\"assistant\",\"session_id\":\"s-crlf\",\"message\":{\"content\":[{\"type\":\"thinking\"},{\"type\":\"redacted\"},{\"type\":\"text\"}],\"usage\":{\"input_tokens\":10,\"output_tokens\":4}}}\r\n{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"text\"},{\"type\":\"tool_result\"}]}}\r\n{\"type\":\"result\",\"subtype\":\"success\",\"session_id\":\"s-crlf\",\"result\":\"plain text\",\"total_cost_usd\":0.3}\r\n";
+    let events = parse_claude_stream(raw, "fh", None, &Redactor::default()).unwrap();
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, BackendEvent::Unknown { .. }))
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, BackendEvent::ToolResult { tool_call_id, .. } if tool_call_id.is_empty()))
+    );
+    assert!(events.iter().any(|event| matches!(
+        event,
+        BackendEvent::Usage {
+            input_tokens: 10,
+            output_tokens: 4,
+            cost_usd,
+            estimated: false,
+        } if (*cost_usd - 0.3).abs() < 1e-12
+    )));
+
+    let mut huge = vec![b'x'; MAX_LINE_BYTES + 8];
+    huge.push(b'\n');
+    assert!(matches!(
+        parse_claude_stream(&huge, "fh", None, &Redactor::default()),
+        Err(BackendError::LineTooLarge { line: 1, .. })
+    ));
+
+    let default_error = br#"{"type":"result","subtype":"error","is_error":true,"session_id":"s"}
+"#;
+    assert!(matches!(
+        parse_claude_fixture(default_error, "fh", None, &Redactor::default()),
+        Err(BackendError::BackendFailed { message }) if message == "claude reported an error"
+    ));
+
+    let _ = ToolPolicy::new(["Read".to_owned()], Vec::<String>::new());
+}
+
+#[test]
+fn claude_adapter_exposes_metadata_and_maps_spawn_and_nonzero() {
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+
+    use gru_isolation::{Redactor, ToolPolicy};
+
+    let launch = ClaudeLaunch {
+        program: PathBuf::from("definitely-missing-gru-claude-binary"),
+        workdir: std::env::temp_dir(),
+        env: BTreeMap::new(),
+        model: None,
+        prompt: "do".to_owned(),
+        system_prompt: None,
+        output_schema: json!({"type": "object"}),
+        policy: ToolPolicy::default(),
+        redactor: Redactor::default(),
+        version: "test-version".to_owned(),
+        cancel: None,
+    };
+    let adapter = ClaudeAdapter::new(launch.clone());
+    assert_eq!(adapter.name(), "claude");
+    assert_eq!(adapter.version(), "test-version");
+    assert_eq!(adapter.launch().version, "test-version");
+    assert_eq!(adapter.flags_hash(), claude_flags_hash(&launch));
+    let request = request("step", 1, BackendSessionMode::Fresh);
+    let err = adapter.clone().run(&request).unwrap_err();
+    assert!(matches!(err, BackendError::Spawn { .. }));
+
+    // A real process that exits non-zero (the test harness rejects claude
+    // flags) is mapped to NonZeroExit with redacted stderr.
+    let mut nonzero = launch;
+    nonzero.program = std::env::current_exe().unwrap();
+    let mut nonzero_request = request;
+    nonzero_request.timeout_seconds = 10;
+    let err = ClaudeAdapter::new(nonzero)
+        .run(&nonzero_request)
+        .unwrap_err();
+    assert!(matches!(
+        err,
+        BackendError::NonZeroExit { .. } | BackendError::Spawn { .. }
+    ));
+}
+
 proptest! {
     #[test]
     fn parser_never_panics_on_arbitrary_bytes(bytes in prop::collection::vec(any::<u8>(), 0..512)) {
         if let Ok(events) = parse_ndjson(&bytes) {
             let _ = interpret_events(&events);
         }
+    }
+}
+
+#[test]
+#[ignore]
+fn process_helper_entry() {
+    use std::io::{Read, Write};
+
+    let mode = std::env::var("GRU_HELPER_MODE").unwrap_or_default();
+    match mode.as_str() {
+        "lines" => {
+            std::io::stdout().write_all(b"first\nsecond\n").unwrap();
+        }
+        "hang" => loop {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        },
+        "spawn_child" => {
+            // The grandchild ignores SIGTERM so the test exercises the
+            // forced SIGKILL of the whole process group.
+            let child = std::process::Command::new("sh")
+                .args(["-c", "trap '' TERM; while :; do sleep 1; done"])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            let mut stdout = std::io::stdout();
+            writeln!(stdout, "child:{}", child.id()).unwrap();
+            stdout.flush().unwrap();
+            std::mem::forget(child);
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+        }
+        "exit7" => {
+            std::io::stdout().write_all(b"before-exit\n").unwrap();
+            std::io::stdout().flush().unwrap();
+            std::process::exit(7);
+        }
+        "partial" => {
+            std::io::stdout().write_all(b"no-newline").unwrap();
+            std::io::stdout().flush().unwrap();
+            std::process::exit(0);
+        }
+        "raw_bytes" => {
+            std::io::stdout().write_all(&[0xff, 0xfe, b'\n']).unwrap();
+            std::io::stdout().flush().unwrap();
+        }
+        "big_line" => {
+            let payload = vec![b'x'; MAX_LINE_BYTES + 32];
+            let mut stdout = std::io::stdout().lock();
+            let _ = stdout.write_all(&payload);
+            let _ = stdout.write_all(b"\n");
+            let _ = stdout.flush();
+        }
+        "huge_stream" => {
+            let mut chunk = vec![b'x'; 8191];
+            chunk.push(b'\n');
+            let mut stdout = std::io::stdout().lock();
+            while stdout.write_all(&chunk).is_ok() {}
+        }
+        "stderr" => {
+            let payload = vec![b'e'; MAX_STDERR_BYTES + 1024];
+            std::io::stderr().write_all(&payload).unwrap();
+            std::io::stdout().write_all(b"finished\n").unwrap();
+        }
+        "echo_stdin" => {
+            let mut input = Vec::new();
+            std::io::stdin().read_to_end(&mut input).unwrap();
+            let mut stdout = std::io::stdout();
+            writeln!(stdout, "read:{}", input.len()).unwrap();
+            stdout.flush().unwrap();
+        }
+        _ => {}
     }
 }

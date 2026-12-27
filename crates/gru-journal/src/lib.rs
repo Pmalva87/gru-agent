@@ -19,6 +19,7 @@ pub use cache::{AttemptCache, CacheError, CachedAttempt, attempt_cache_key, is_v
 pub use journal::{
     JOURNAL_FILE_NAME, JOURNAL_VERSION, Journal, JournalError, JournalRecord, ReplayOutcome,
     canonical_json, digest_json, journal_path, replay_engine, run_started_record, sha256_hex,
+    validate_run_id,
 };
 
 #[cfg(test)]

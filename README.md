@@ -12,12 +12,17 @@ Rust engine owns ordering, parallelism, retries, budgets and termination; agents
 only execute individual tasks and return structured, schema-validated outputs.
 
 > **Status: pre-alpha.** Milestones M0 (repository bootstrap), M1
-> (specification layer) and M2 (pure engine, journal/cache, backend protocol
-> with fake backend and fixtures) are implemented. The runtime loop, live
-> Claude/OpenCode adapters, policy isolation, CLI run commands and TUI are
-> specified in `docs/` and tracked on the [roadmap](docs/roadmap.md) but are
-> **not implemented yet**. The `gru` binary currently exposes only `validate`
-> and `schema`. Do not use it to run agents.
+> (specification layer), M2 (pure engine, journal/cache, backend protocol with
+> fake backend and fixtures) and M3 (runtime loop, Claude Code adapter, policy
+> isolation, `run`/`resume`/`inspect`/`replay` CLI commands) are implemented.
+> The OpenCode adapter (M4), TUI and live parallel execution/cross-platform
+> hardening (M5), and optional container tier (M6) are specified in `docs/` and
+> tracked on the [roadmap](docs/roadmap.md) but are **not implemented yet**.
+> In M3 the runtime executes attempts sequentially, rejects OpenCode tasks until
+> M4, and does not automatically merge task branches; this is research-preview
+> software, not production-grade assurance. Use it only with trusted
+> repositories and be mindful that it launches your locally installed Claude
+> Code CLI with credentials from your environment.
 
 ## What is defined here
 
@@ -56,6 +61,30 @@ cargo run -p gru-cli -- schema --write
 `.git`, `.gru`, `schemas` and `node_modules`), checks each document against its
 meta-schema, runs semantic checks and validates cross-references between
 workflows and tasks.
+
+The M3 runtime commands are available on a clean git repository with a
+locally installed Claude Code CLI:
+
+```sh
+# Validate, resolve the base commit and render initial attempts (no state or spawn)
+cargo run -p gru-cli -- run examples/workflows/implement-ticket.json \
+  --input inputs.json --repo /path/to/repo --dry-run
+# Execute with the Claude adapter (OpenCode tasks fail until M4)
+cargo run -p gru-cli -- run examples/workflows/implement-ticket.json \
+  --input inputs.json --repo /path/to/repo --run-id demo
+# Resume an interrupted run, inspect it, or verify the journal offline
+cargo run -p gru-cli -- resume demo
+cargo run -p gru-cli -- inspect demo --json
+cargo run -p gru-cli -- replay demo
+```
+
+Run state lives under the user state directory (`$XDG_STATE_HOME/gru` on Linux,
+`~/Library/Application Support/gru` on macOS, `%LOCALAPPDATA%\gru` on Windows;
+override with `--state-dir`). Each step runs in its own git worktree on branch
+`gru/<run-id>/<step-id>` from the pinned base; branches are retained and M3
+does not merge them automatically. See [docs/cli.md](docs/cli.md) and
+[docs/security.md](docs/security.md) for flags, journal/cache layout and the
+isolation model.
 
 The examples show the complete v1 grammar:
 
@@ -96,13 +125,13 @@ The examples show the complete v1 grammar:
 
 ```
 crates/
-  gru-spec/       typed specs, generated schemas, templates, validation (implemented)
+  gru-spec/       typed specs, generated schemas, templates, validation and runtime loaders (implemented)
   gru-core/       pure deterministic state machine (implemented)
   gru-journal/    event journal, replay, content-addressed cache (implemented)
-  gru-backend/    backend trait, NDJSON parser, fake backend (implemented); live adapters (M3, M4)
-  gru-isolation/  worktree and policy isolation; container tier later (M3, M6)
+  gru-backend/    backend trait, NDJSON parser, fake backend, process wrapper, Claude adapter (implemented); OpenCode adapter (M4)
+  gru-isolation/  policy-tier worktree/env/redaction/permission isolation (implemented); container tier later (M6)
   gru-tui/        terminal run dashboard (M5)
-  gru-cli/        `gru` binary: validate, schema (implemented); run/resume/inspect/replay (M3+)
+  gru-cli/        `gru` binary: validate, schema, run, resume, inspect, replay (implemented); tui (M5)
 schemas/          generated JSON meta-schemas (committed, checked in CI)
 examples/         example workflow, tasks and prompt templates
 docs/             design, security, compatibility and roadmap documents
@@ -131,7 +160,9 @@ how to run them locally):
 - `ci.yml` `coverage` job: `cargo-llvm-cov` 0.9.4 on stable, workspace line
   floor 80%, `gru-spec` 75%, `gru-core` 90%, `gru-journal` 85%,
   `gru-backend` 90%, uploaded lcov/HTML artifacts and an optional Codecov
-  upload when `CODECOV_TOKEN` is configured.
+  upload when `CODECOV_TOKEN` is configured. The M3 baseline is 87.24%
+  workspace-wide; see [docs/testing.md](docs/testing.md) for per-package
+  numbers.
 
 The test suite never invokes a live model CLI. CI runs on Linux and Windows
 plus `cargo deny`, sanitizers and coverage. See

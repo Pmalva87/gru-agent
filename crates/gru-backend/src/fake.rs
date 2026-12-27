@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 use thiserror::Error;
 
-use crate::events::{AttemptRequest, AttemptResult, BackendSessionMode};
+use crate::events::{AttemptRequest, AttemptResult, BackendEvent, BackendSessionMode};
 use crate::parser::parse_fixture;
 
 /// Errors surfaced by backend adapters and stream normalization.
@@ -107,6 +107,23 @@ pub enum BackendError {
         /// Session observed in the request or fixture.
         found: String,
     },
+    /// The child process could not be spawned or its stdin could not be written.
+    #[error("failed to launch backend `{program}`: {message}")]
+    Spawn {
+        /// Program that failed to start.
+        program: String,
+        /// Operating-system or pipe error detail.
+        message: String,
+    },
+    /// The process or attempt was cancelled by the runtime.
+    #[error("backend process was cancelled")]
+    Cancelled,
+    /// An observer callback (for example the journal writer) rejected an event.
+    #[error("backend event observer failed: {message}")]
+    Observer {
+        /// Callback failure detail.
+        message: String,
+    },
 }
 
 /// One backend adapter behind a shared trait.
@@ -121,6 +138,22 @@ pub trait Backend {
     fn version(&self) -> &str;
     /// Execute one attempt, freshly or resuming a previous session.
     fn run(&mut self, request: &AttemptRequest) -> Result<AttemptResult, BackendError>;
+
+    /// Execute one attempt while reporting each normalized event as soon as it
+    /// is observed. Adapters that stream process output override this to invoke
+    /// the observer before parsing completes; the default reports the final
+    /// event list from [`Backend::run`].
+    fn run_observed(
+        &mut self,
+        request: &AttemptRequest,
+        observer: &mut dyn FnMut(&BackendEvent) -> Result<(), BackendError>,
+    ) -> Result<AttemptResult, BackendError> {
+        let result = self.run(request)?;
+        for event in &result.events {
+            observer(event)?;
+        }
+        Ok(result)
+    }
 }
 
 /// One scripted response for [`FakeBackend`].
@@ -207,6 +240,25 @@ impl FakeBackend {
     }
 }
 
+fn ensure_session_event(result: &mut AttemptResult, backend: &str, session_id: &str) {
+    if result
+        .events
+        .iter()
+        .any(|event| matches!(event, BackendEvent::SessionStarted { .. }))
+    {
+        return;
+    }
+    result.events.insert(
+        0,
+        BackendEvent::SessionStarted {
+            session_id: session_id.to_owned(),
+            backend: backend.to_owned(),
+            model: None,
+            flags_hash: "fake-flags-v1".to_owned(),
+        },
+    );
+}
+
 impl Backend for FakeBackend {
     fn name(&self) -> &str {
         &self.name
@@ -234,14 +286,15 @@ impl Backend for FakeBackend {
                 match &request.mode {
                     BackendSessionMode::Fresh => match result.session_id.clone() {
                         Some(session_id) => {
+                            ensure_session_event(&mut result, &self.name, &session_id);
                             self.sessions.insert(request.step_id.clone(), session_id);
                         }
                         None => {
                             let session_id =
                                 format!("fake-{}-{}", request.step_id, request.attempt);
-                            self.sessions
-                                .insert(request.step_id.clone(), session_id.clone());
-                            result.session_id = Some(session_id);
+                            result.session_id = Some(session_id.clone());
+                            ensure_session_event(&mut result, &self.name, &session_id);
+                            self.sessions.insert(request.step_id.clone(), session_id);
                         }
                     },
                     BackendSessionMode::Resume { session_id, .. } => {
@@ -262,6 +315,7 @@ impl Backend for FakeBackend {
                             });
                         }
                         result.session_id = Some(session_id.clone());
+                        ensure_session_event(&mut result, &self.name, session_id);
                         self.sessions
                             .insert(request.step_id.clone(), session_id.clone());
                     }

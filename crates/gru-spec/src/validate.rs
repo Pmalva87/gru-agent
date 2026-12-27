@@ -535,7 +535,7 @@ fn check_value_templates(
     }
 }
 
-fn check_task_prompt_files(task: &Task, task_file: &Path) -> Vec<Issue> {
+pub(crate) fn check_task_prompt_files(task: &Task, task_file: &Path) -> Vec<Issue> {
     let base = task_file.parent().unwrap_or_else(|| Path::new("."));
     let mut issues = Vec::new();
     check_prompt_file(&task.prompt, "prompt", base, &mut issues);
@@ -579,7 +579,12 @@ fn check_prompt_file(relative: &str, field: &str, base: &Path, issues: &mut Vec<
     }
 }
 
-fn lint_task_prompt(prompt: &str, field: &str, relative_path: &str, issues: &mut Vec<Issue>) {
+pub(crate) fn lint_task_prompt(
+    prompt: &str,
+    field: &str,
+    relative_path: &str,
+    issues: &mut Vec<Issue>,
+) {
     match Template::parse(prompt) {
         Ok(template) => {
             for placeholder in template.placeholders() {

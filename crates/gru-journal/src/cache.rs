@@ -182,10 +182,25 @@ impl AttemptCache {
         if path.exists() {
             return Ok(false);
         }
-        std::fs::create_dir_all(&self.dir).map_err(|source| CacheError::Io {
-            path: self.dir.clone(),
-            source,
-        })?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(&self.dir)
+                .map_err(|source| CacheError::Io {
+                    path: self.dir.clone(),
+                    source,
+                })?;
+        }
+        #[cfg(not(unix))]
+        {
+            std::fs::create_dir_all(&self.dir).map_err(|source| CacheError::Io {
+                path: self.dir.clone(),
+                source,
+            })?;
+        }
 
         let entry = CacheEntry {
             version: CACHE_VERSION,
@@ -203,14 +218,17 @@ impl AttemptCache {
             next_temp_id()
         ));
         let write_result = (|| -> Result<(), CacheError> {
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&temp_path)
-                .map_err(|source| CacheError::Io {
-                    path: temp_path.clone(),
-                    source,
-                })?;
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            let mut file = options.open(&temp_path).map_err(|source| CacheError::Io {
+                path: temp_path.clone(),
+                source,
+            })?;
             use std::io::Write;
             file.write_all(&bytes).map_err(|source| CacheError::Io {
                 path: temp_path.clone(),

@@ -45,18 +45,26 @@ in [architecture.md](architecture.md), [security.md](security.md) and the ADRs.
       `gru-core` 90%, `gru-journal` 85%, `gru-backend` 90% lines); added Miri
       coverage for the pure state machine.
 
-## M3 — Runtime, Claude adapter, policy isolation
+## M3 — Runtime, Claude adapter, policy isolation (complete, initial implementation)
 
-- [ ] Runtime loop wiring engine, journal, backend and isolation; `gru run`,
+- [x] Runtime loop wiring engine, journal, backend and isolation; `gru run`,
       `gru resume`, `gru inspect`, `gru replay`.
-- [ ] Claude Code adapter using stream-json, `--json-schema`, `--resume` and
+- [x] Claude Code adapter using stream-json, `--json-schema`, `--resume` and
       per-run strict configuration.
-- [ ] Fresh session per attempt; retry resumes same session with schema errors
+- [x] Fresh session per attempt; retry resumes same session with schema errors
       as feedback.
-- [ ] Git worktree per task from a pinned base; engine owns merge decisions.
-- [ ] Policy isolation: permission brokerage, env allowlist, scratch home,
-      secret redaction, output caps, process-tree termination on Unix/Windows.
-- [ ] JSON Schema validation of task inputs (before spawn) and outputs (after).
+- [x] Git worktree per task from a pinned base; task branches are retained for
+      future engine-owned merge/cherry-pick decisions. M3 performs no automatic
+      cross-step merge to the main checkout or between step worktrees.
+- [x] Policy isolation: CLI permission brokerage (deny-by-default with task
+      allow/deny patterns and default network denies), env allowlist, scratch
+      home, secret redaction, output caps, process-tree termination on Unix
+      (process groups) and Windows (`taskkill /T /F` plus direct-kill fallback).
+- [x] JSON Schema validation of task inputs (before spawn) and outputs (after).
+- [x] Runtime integration tests use temporary git repositories and the fake
+      backend plus local fake Claude scripts on Unix; live model CLIs are never
+      invoked in CI. In M3 parallel stages execute attempts sequentially; live
+      parallel execution/cancellation is completed in M5.
 
 ## M4 — OpenCode adapter
 

@@ -267,6 +267,16 @@ fn append_round_trip_writes_versioned_checksummed_jsonl() {
         Journal::create(&dir.path().join("fresh"), &"a".repeat(129)).unwrap_err(),
         JournalError::InvalidRunId(_)
     ));
+    for invalid in ["..", "../escape", ".hidden", "run..id", "run/child"] {
+        assert!(
+            matches!(
+                Journal::create(&dir.path().join("fresh"), invalid).unwrap_err(),
+                JournalError::InvalidRunId(_)
+            ),
+            "expected `{invalid}` to be rejected"
+        );
+    }
+    assert!(validate_run_id("run.1_ok").is_ok());
 }
 
 #[test]

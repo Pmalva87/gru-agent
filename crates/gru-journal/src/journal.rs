@@ -238,6 +238,10 @@ pub struct ReplayOutcome {
     /// committed yet; empty when the journal is complete or ends after a
     /// committed decision.
     pub pending_commands: Vec<Command>,
+    /// True when a `Decision` record is still pending, including the initial
+    /// decision after `start` or one produced by an `EngineEvent` or
+    /// `CancelRequested`, even when that decision has no commands.
+    pub pending_decision: bool,
     /// True when a matching `RunFinished` record completed the journal.
     pub finished: bool,
     /// Number of decision records verified against the engine.
@@ -315,15 +319,26 @@ impl Journal {
         if !create && !path.exists() {
             return Err(JournalError::NotFound(path));
         }
-        let mut file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(create)
-            .open(&path)
-            .map_err(|source| JournalError::Io {
-                path: path.clone(),
-                source,
-            })?;
+        let mut options = OpenOptions::new();
+        options.read(true).write(true).create(create);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&path).map_err(|source| JournalError::Io {
+            path: path.clone(),
+            source,
+        })?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(std::fs::Permissions::from_mode(0o600))
+                .map_err(|source| JournalError::Io {
+                    path: path.clone(),
+                    source,
+                })?;
+        }
 
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)
@@ -644,6 +659,7 @@ pub fn replay_engine(
         ));
     }
 
+    let pending_decision = !finished && expected_commands.is_some();
     let pending_commands = if finished {
         Vec::new()
     } else {
@@ -653,6 +669,7 @@ pub fn replay_engine(
     Ok(ReplayOutcome {
         engine,
         pending_commands,
+        pending_decision,
         finished,
         decisions_checked,
         events_applied,
@@ -724,9 +741,16 @@ fn line_checksum(run_id: &str, seq: u64, payload: &JournalRecord) -> Result<Stri
     Ok(sha256_hex(material.as_bytes()))
 }
 
-fn validate_run_id(run_id: &str) -> Result<(), JournalError> {
+/// Validate a run identifier used as a directory name and in journal lines.
+///
+/// Valid identifiers are 1-128 ASCII letters, digits, `-`, `_` or `.`, do
+/// not start with `.` and never contain `..` (so they are safe as path
+/// components and git branch segments).
+pub fn validate_run_id(run_id: &str) -> Result<(), JournalError> {
     let valid = !run_id.is_empty()
         && run_id.len() <= 128
+        && !run_id.starts_with('.')
+        && !run_id.contains("..")
         && run_id
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'));

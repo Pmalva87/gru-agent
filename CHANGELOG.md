@@ -50,5 +50,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   86.33% / 91.67%); Miri now also runs pure `gru-core` tests.
 - ADR 0016 documenting the engine boundary, journal/replay checks, cache and
   backend protocol.
+- M3 runtime loop in `gru-cli`: manifest persistence, journal ordering
+  (`RunStarted`, decisions before execution, streaming normalized backend
+  events, event/decision pairs for usage, `RunFinished`), resume from
+  crash-prefix journals with pending-decision commit and active-attempt
+  restart, attempt cache lookup/store (including usage-baseline preservation
+  after crashed in-flight attempts), and offline inspect/replay reports.
+- M3 CLI commands `gru run` (with `--dry-run`, `--allow-dirty`, `--repo`,
+  `--base`, `--tasks`, `--state-dir`, `--run-id`, `--claude-bin`),
+  `gru resume`, `gru inspect` and `gru replay` (JSON output for reports).
+- M3 Claude Code adapter (`gru-backend`): strict per-run flags (`--print
+  --verbose --output-format stream-json --bare --strict-mcp-config
+  --permission-mode manual --permission-prompts none --settings --add-dir
+  --json-schema --max-budget-usd`, optional model/system prompt and
+  allow/deny tool lists), `--resume` retry with validation feedback on stdin,
+  stream-json translation for sessions/text/tool calls/tool results/usage/
+  errors, cumulative usage monotonicity, secret redaction, version probing and
+  `run_observed` streaming. Never uses permission bypass flags.
+- M3 shared process wrapper (`gru-backend`): explicit argv spawning with
+  cleared environment, incremental stdout line streaming, bounded line/stream/
+  stderr caps, stdin writer thread, wall-clock timeout, cooperative cancel,
+  and process-tree termination (Unix process groups; Windows `taskkill /T /F`
+  plus direct-kill fallback).
+- M3 policy isolation (`gru-isolation`): per-step git worktrees and
+  `gru/<run>/<step>` branches from a pinned base with empty hooks dir and
+  `core.autocrlf=false`, dirty-tree refusal, worktree reuse verification with
+  preserved uncommitted work, canonical path containment, strict env allowlist
+  and scratch home/temp setup, tool policy with deny-wins and default
+  network-tool denial, secret redaction and terminal sanitization.
+- M3 runtime spec loaders in `gru-spec` (`load_workflow_file`,
+  `load_task_file`, `load_task_catalog`, prompt/system rendering and workflow
+  task verification).
+- M3 tests: 12 isolation unit tests, expanded backend unit tests (29 active
+  plus ignored helper), spec loader tests (20 total), and 18 end-to-end
+  runtime/CLI integration tests using temporary git repositories, `FakeBackend`
+  and local fake Claude scripts on Unix (never live model CLIs).
+- Private Unix permissions for state/run/cache directories and
+  journal/manifest/cache files; exported `validate_run_id`.
+- M3 coverage baseline: workspace 87.24%, `gru-spec` 84.11%, `gru-core` 95.18%,
+  `gru-journal` 85.94%, `gru-backend` 93.18%, `gru-isolation` 88.84%,
+  `gru-cli` 78.32% lines.
 
 [Unreleased]: https://github.com/Pmalva87/gru-agent/commits/main

@@ -18,5 +18,12 @@ path = "src/main.rs"
 
 [dependencies]
 clap.workspace = true
+serde.workspace = true
 serde_json.workspace = true
+thiserror.workspace = true
+jsonschema.workspace = true
 gru-spec.workspace = true
+gru-core.workspace = true
+gru-journal = { path = "../gru-journal" }
+gru-backend = { path = "../gru-backend" }
+gru-isolation = { path = "../gru-isolation" }

@@ -12,35 +12,52 @@ invoked by the test suite, so fixture drift is possible; see
 | Claude Code | `2.1.358` | `/home/pcorreia/.local/bin/claude` |
 | OpenCode | `v2.6.7` | `/home/pcorreia/.opencode/bin/opencode` |
 
-Minimum supported versions are not finalised. At adapter startup (M3/M4) gru
-will run `<cli> --version`, compare against tested ranges, record the version
-in the journal and fail fast if a required flag is unavailable.
+Minimum supported versions are not finalised. For Claude, the runtime probes
+`<cli> --version` once per backend factory (bounded process wrapper, sanitized
+and capped output), includes the version in the attempt cache key, and records
+it in the normalized `SessionStarted` metadata/flags digest. The probe fails
+the attempt if the CLI is missing, exits non-zero or prints no version. Version
+range assertions and flag-availability probing are deferred until the adapter
+matrix is finalized; OpenCode probing/launching lands in M4.
 
-## Claude Code adapter (planned, M3)
+## Claude Code adapter (implemented in M3)
 
 Flags observed via `claude --help`:
 
 | Need | Flag used | Notes |
 | --- | --- | --- |
-| Headless run | `-p`, `--print` | Required with structured output formats |
-| Streaming events | `--output-format stream-json` | With `--print`; parser must tolerate unknown event types |
-| Single JSON result | `--output-format json` | Fallback / non-streaming |
+| Headless run | `--print` | Required with structured output formats |
+| Streaming events | `--output-format stream-json` with `--verbose` | Used by the M3 adapter; parser tolerates unknown event types |
+| Single JSON result | `--output-format json` | Not used by the M3 adapter |
 | Structured output | `--json-schema <schema>` | Task `outputSchema`; always re-validated by gru |
-| Resume session | `--resume <session-id>` | Used on schema-failure retry with feedback |
-| Fixed session id | `--session-id <uuid>` | Optional deterministic correlation |
+| Budget cap | `--max-budget-usd <amount>` | Task per-attempt budget |
+| Model | `--model <model>` | Optional task `model` |
+| Resume session | `--resume <session-id>` | Used on schema-failure retry; stdin carries validation feedback only |
+| Fixed session id | `--session-id <uuid>` | Not used in M3 |
 | Session fork | `--fork-session` | Not used in v1 (retries resume the same session) |
-| Tool permissions | `--permission-mode`, `--allowedTools`, `--disallowedTools`, `--tools` | Exact budget mode selection verified in M3 |
-| Permission callback | `--permission-prompt-tool` | Referenced in help text; verify headless behaviour in M3 |
-| Isolated config | `--bare`, `--strict-mcp-config`, `--settings <file-or-json>` | Avoid repo hooks/plugins/MCP and user settings |
-| Sub-agents | `--agents <json-or-file>` | Only if needed for persona; workflow-level sub-agents are separate CLI sessions |
-| System prompt | `--append-system-prompt-file` or `--append-system-prompt` | Task `systemPrompt` |
-| Extra directories | `--add-dir <directories...>` | Restricted to approved worktree only |
-| No persistence | `--no-session-persistence` | Optional for single-attempt tasks that cannot retry |
+| Tool permissions | `--permission-mode manual`, `--permission-prompts none`, `--settings <json>`, `--allowedTools`, `--disallowedTools` | Deny-by-default; allow/deny lists come from `ToolPolicy`; anything that would prompt is auto-denied |
+| Permission callback | `--permission-prompt-tool` | Not used in M3 (no runtime approval callback) |
+| Isolated config | `--bare`, `--strict-mcp-config`, `--settings <json>` | Avoids repo hooks/plugins/MCP and user settings |
+| Sub-agents | `--agents <json-or-file>` | Not used; workflow-level sub-agents are separate CLI sessions |
+| System prompt | `--append-system-prompt <prompt>` | Task `systemPrompt`, rendered before launch and sent in argv |
+| Extra directories | `--add-dir <directories...>` | Set to the approved task worktree only |
+| No persistence | `--no-session-persistence` | Not used in M3; retries need the session |
 
 Not used: `--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions`
-(only acceptable inside the M6 container tier).
+(only acceptable inside the M6 container tier); neither string is ever emitted
+by the adapter, and tests assert it.
+
+The adapter passes the prompt (or retry feedback) on stdin, never in argv.
+`--settings` contains only the effective allow/deny permission lists (no
+secrets). The per-run scratch home and cleared environment come from the
+runtime. A non-zero exit maps to `NonZeroExit`; a missing session id or session
+id mismatch on resume maps to protocol/session errors and fails the attempt.
 
 ## OpenCode adapter (planned, M4)
+
+The M3 runtime rejects tasks with `"backend": "opencode"` with an
+unsupported-backend error; the host configuration probing below is the M4
+target.
 
 Flags observed via `opencode run --help` and `opencode --help`:
 
@@ -78,8 +95,11 @@ Adapters must map raw streams into the common event model documented in
 
 ## Fixture policy
 
-Because live contract tests are deferred (ADR 0011), each adapter must ship
-recorded NDJSON fixtures under `tests/fixtures/<backend>/` for at least:
+Because live contract tests are deferred (ADR 0011), adapter tests use inline
+NDJSON fixtures, shared fixtures under `crates/gru-backend/tests/fixtures/`,
+and (on Unix) local fake executable scripts; no test invokes a live model CLI.
+Each live adapter must cover at least the following scenarios in fixtures or
+equivalent deterministic tests:
 
 1. successful structured completion,
 2. tool call and tool result events,

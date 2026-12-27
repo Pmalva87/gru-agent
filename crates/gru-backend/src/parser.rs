@@ -20,6 +20,22 @@ use crate::fake::BackendError;
 /// - valid JSON objects with an unrecognized or missing `type` become
 ///   [`BackendEvent::Unknown`] and never fail parsing.
 pub fn parse_ndjson(bytes: &[u8]) -> Result<Vec<BackendEvent>, BackendError> {
+    let mut events = Vec::new();
+    for_each_raw_line(bytes, |line_number, line| {
+        let raw = parse_raw_json(line_number, line)?;
+        events.push(parse_event(raw, line_number)?);
+        Ok(())
+    })?;
+    Ok(events)
+}
+
+/// Shared NDJSON framing: enforces stream/line caps and trailing newline,
+/// tolerates blank lines/CRLF and yields each non-blank raw line without its
+/// line terminator.
+pub(crate) fn for_each_raw_line(
+    bytes: &[u8],
+    mut on_line: impl FnMut(usize, &[u8]) -> Result<(), BackendError>,
+) -> Result<(), BackendError> {
     if bytes.len() > MAX_STREAM_BYTES {
         return Err(BackendError::StreamTooLarge {
             bytes: bytes.len(),
@@ -27,10 +43,8 @@ pub fn parse_ndjson(bytes: &[u8]) -> Result<Vec<BackendEvent>, BackendError> {
         });
     }
 
-    let mut events = Vec::new();
     let mut offset = 0usize;
     let mut line_number = 0usize;
-
     while offset < bytes.len() {
         line_number += 1;
         let rest = &bytes[offset..];
@@ -57,19 +71,21 @@ pub fn parse_ndjson(bytes: &[u8]) -> Result<Vec<BackendEvent>, BackendError> {
                 limit: MAX_LINE_BYTES,
             });
         }
-        let text = std::str::from_utf8(line).map_err(|error| BackendError::MalformedLine {
-            line: line_number,
-            message: format!("invalid UTF-8: {error}"),
-        })?;
-        let raw: Value =
-            serde_json::from_str(text).map_err(|error| BackendError::MalformedLine {
-                line: line_number,
-                message: error.to_string(),
-            })?;
-        events.push(parse_event(raw, line_number)?);
+        on_line(line_number, line)?;
     }
+    Ok(())
+}
 
-    Ok(events)
+/// Parse one UTF-8 JSON line with a one-based line number.
+pub(crate) fn parse_raw_json(line_number: usize, line: &[u8]) -> Result<Value, BackendError> {
+    let text = std::str::from_utf8(line).map_err(|error| BackendError::MalformedLine {
+        line: line_number,
+        message: format!("invalid UTF-8: {error}"),
+    })?;
+    serde_json::from_str(text).map_err(|error| BackendError::MalformedLine {
+        line: line_number,
+        message: error.to_string(),
+    })
 }
 
 /// Parse NDJSON bytes and interpret them into one completed attempt result.
